@@ -15,6 +15,10 @@ targets = ["user"]
 zh = "审校 Markdown 文档的中文表达：语病、误用、翻译腔、歧义、长句与术语一致性；先出对比清单，确认后再改；译文走核译；仅手动调用。"
 targets = ["user"]
 
+[skills.book-notes]
+zh = "把非虚构电子书（epub 或文本型 pdf）逐章提炼成 Obsidian 读书笔记：子 agent 分组并行提炼，脚本抽取原文、逐字校验金句与格式；仅手动调用。"
+targets = ["user"]
+
 [skills.grill-with-docs]
 zh = "以追问方式打磨计划或设计，同时沉淀 ADR 与术语表；依赖 grilling 与 domain-modeling。"
 targets = ["user"]
