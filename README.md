@@ -22,7 +22,7 @@ python3 skills/tiga-skills/scripts/skills.py check     # 检查
 <!-- BEGIN SKILL LIST -->
 | 名称 | 来源 | 安装位置 | 描述 |
 | --- | --- | --- | --- |
-| book-notes | 自写 | 用户级 | 把非虚构电子书（epub 或文本型 pdf）逐章提炼成 Obsidian 读书笔记：子 agent 分组并行提炼，脚本抽取原文、逐字校验金句与格式；仅手动调用。 |
+| book-full-digest | 自写 | 用户级 | 把非虚构电子书（epub 或文本型 pdf）逐章提炼成 Obsidian 全书提炼（不读原书也能掌握全书）：子 agent 分组并行提炼，脚本抽取原文、逐字校验金句与格式；仅手动调用。 |
 | domain-modeling | `mattpocock/skills` @ `3e16bfa` | 用户级 | 构建并打磨项目的领域模型，维护 GLOSSARY.md 与 ADR；grill-with-docs 的依赖。 |
 | frontend-design | `anthropics/skills` @ `ca45fc4` | 项目 `~/Projects/Tiga/Website` | UI 视觉设计指南：先定配色、字体、布局并对照需求自查，避开 AI 生成页面的常见套路。 |
 | grill-with-docs | `mattpocock/skills` @ `4ae2317` | 用户级 | 以追问方式打磨计划或设计，同时沉淀 ADR 与术语表；依赖 grilling 与 domain-modeling。 |

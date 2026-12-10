@@ -1,7 +1,7 @@
 """notes.py 端到端测试。
 
 在 Tiga-Skills 仓库根目录运行（测试本身要用 pymupdf 造 PDF 样本）：
-  uv run --with pymupdf python -m unittest discover -s skills/book-notes/tests -v
+  uv run --with pymupdf python -m unittest discover -s skills/book-full-digest/tests -v
 
 每个用例在临时目录里造一本小 epub 或 pdf，必要时再写一份笔记和 plan.md，用子进程调用真实脚本，
 检查退出码、输出和产物。
@@ -349,7 +349,7 @@ category: 思维与认知
 source: "./测试书 - 某作者.epub"
 edition: 测试出版社 2020 年第 1 版
 tags:
-  - 读书笔记
+  - 全书提炼
   - 思维与认知
   - 某作者
 created: 2026-11-30
@@ -518,8 +518,9 @@ class CheckTest(unittest.TestCase):
     def test_frontmatter(self):
         self.assert_problem(self.replace("status: 已完成\n", ""), "属性", "status")
         self.assert_problem(
-            self.replace("tags:\n  - 读书笔记\n  - 思维与认知\n  - 某作者\n", "tags: []\n"), "属性", "tags"
+            self.replace("tags:\n  - 全书提炼\n  - 思维与认知\n  - 某作者\n", "tags: []\n"), "属性", "tags"
         )
+        self.assert_problem(self.replace("  - 全书提炼\n", "  - 读书笔记\n"), "属性", "全书提炼")
         self.assert_problem(self.replace("created: 2026-11-30", "created: 2026/11/30"), "属性", "created")
         self.assert_problem(self.replace('source: "./测试书', 'source: "./别的书'), "属性", "source")
         self.assert_problem(self.replace("# 《测试书》", "# 《别的书》"), "标题")

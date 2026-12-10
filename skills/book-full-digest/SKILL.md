@@ -1,11 +1,11 @@
 ---
-name: book-notes
-description: 把一本非虚构电子书（epub 或文本型 pdf）逐章提炼成符合格式规范的 Markdown 读书笔记。
+name: book-full-digest
+description: 把一本非虚构电子书（epub 或文本型 pdf）逐章提炼成符合格式规范的 Markdown 全书提炼，让人不读原书也能掌握全书。
 argument-hint: <电子书路径>
 disable-model-invocation: true
 ---
 
-# 读书笔记
+# 全书提炼
 
 把一本非虚构论述类电子书提炼成一份**完整观点提炼**笔记：按原书顺序逐章提炼论点、逐字摘录金句，再配上全书总览、概念词典和行动清单。
 
@@ -16,9 +16,9 @@ disable-model-invocation: true
 ## 路径
 
 - `<书>`：用户给的电子书。`<笔记>`：同目录、同主文件名、扩展名 `.md`。
-- 书库：`~/Library/Mobile Documents/com~apple~CloudDocs/Books`。`<书>` 在它的某个分类目录下时，算「在书库内」。
+- 书库：`~/Library/Mobile Documents/com~apple~CloudDocs/iCloud-Books`。`<书>` 在它的某个分类目录下时，算「在书库内」。
 - `<.tiga>`：在书库内是 `<书库>/.tiga`，否则是 `<书所在目录>/.tiga`。
-- `<工作>`：`<.tiga>/book-notes/<主文件名>/`，存放抽取的原文、`plan.md` 和片段 `parts/`。中断后重跑时从这里续上。
+- `<工作>`：`<.tiga>/book-full-digest/<主文件名>/`，存放抽取的原文、`plan.md` 和片段 `parts/`。中断后重跑时从这里续上。
 
 ## 第 1 步：准备
 
@@ -52,7 +52,7 @@ disable-model-invocation: true
 `<工作>/parts/` 下缺 `NN.md` 或 `NN-notes.md` 的组，在同一条消息里并行派子 agent 处理，每组一个。提示词如下：
 
 ```
-为《<书名>》的一组章节写读书笔记片段。只写下面两个输出文件，不改其他文件。
+为《<书名>》的一组章节写全书提炼片段。只写下面两个输出文件，不改其他文件。
 
 先读：
 - 格式规范：<skill 目录>/references/format.md
@@ -111,7 +111,7 @@ disable-model-invocation: true
 
 ## 第 6 步：收尾
 
-1. 在书库内时，在 `<书库>/README.md`「已提炼笔记索引」表的末尾加一行：分类、书名链接（路径里的空格写成 `%20`）、作者、完成日期。
+1. 在书库内时，在 `<书库>/README.md`「全书提炼索引」表的末尾加一行：分类、书名链接（路径里的空格写成 `%20`）、作者、完成日期。
 2. 删除 `<工作>`。
 3. 向用户汇报：
    - 笔记路径，章节数和金句数；

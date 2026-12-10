@@ -6,7 +6,7 @@
 #   "pyyaml>=6",
 # ]
 # ///
-"""读书笔记的原文抽取与成品校验。
+"""全书提炼的原文抽取与成品校验。
 
   uv run notes.py extract <电子书> <输出目录>
   uv run notes.py check <笔记.md> <电子书> [--plan <plan.md>]
@@ -657,8 +657,8 @@ class Checker:
             if front.get(key) in (None, "", []):
                 self.problem("属性", 1, f"缺少 {key} 或为空")
         tags = front.get("tags")
-        if tags and (not isinstance(tags, list) or "读书笔记" not in tags):
-            self.problem("属性", 1, "tags 应为列表，并包含「读书笔记」")
+        if tags and (not isinstance(tags, list) or "全书提炼" not in tags):
+            self.problem("属性", 1, "tags 应为列表，并包含「全书提炼」")
         created = front.get("created")
         if created and not (
             isinstance(created, datetime.date) or re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(created))
@@ -981,7 +981,7 @@ def cmd_check(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="读书笔记的原文抽取与成品校验")
+    parser = argparse.ArgumentParser(description="全书提炼的原文抽取与成品校验")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("extract", help="把电子书抽成纯文本")
     p.add_argument("book")
