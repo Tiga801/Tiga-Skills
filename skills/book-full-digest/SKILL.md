@@ -17,13 +17,13 @@ disable-model-invocation: true
 
 - `<书>`：用户给的电子书。`<笔记>`：同目录、同主文件名、扩展名 `.md`。
 - 书库：`~/Library/Mobile Documents/com~apple~CloudDocs/iCloud-Books`。`<书>` 在它的某个分类目录下时，算「在书库内」。
-- `<.tiga>`：在书库内是 `<书库>/.tiga`，否则是 `<书所在目录>/.tiga`。
+- `<.tiga>`：在书库内是 `~/Projects/Tiga/Repos/iCloud-Books.tiga`，放在 iCloud 外，免得抽取的原文和片段被同步；否则是 `<书所在目录>/.tiga`。
 - `<工作>`：`<.tiga>/book-full-digest/<主文件名>/`，存放抽取的原文、`plan.md` 和片段 `parts/`。中断后重跑时从这里续上。
 
 ## 第 1 步：准备
 
 1. `<书>` 必须是 `.epub` 或 `.pdf`。
-2. `<笔记>` 已存在时停下，问用户要不要重做。用户同意后，把旧笔记复制到 `<.tiga>/restructure/<YYYY-MM-DD>/`，保留它相对 `<.tiga>` 上一级目录的路径。
+2. `<笔记>` 已存在时停下，问用户要不要重做。用户同意后，把旧笔记复制到 `<.tiga>/restructure/<YYYY-MM-DD>/`：在书库内时保留它相对书库的路径，否则只放文件名。
 3. `<工作>/plan.md` 已存在时是续跑：读它和 `parts/`，从第一个没完成的步骤接着做。
 4. 运行 `uv run $P extract <书> <工作>`。退出码为 3 表示扫描版 PDF：告诉用户换成 epub 或文本型 PDF，然后停下。
 5. 读 `<工作>/toc.md`，再读前言、引言和各部分导语对应的原文。
@@ -111,7 +111,7 @@ disable-model-invocation: true
 
 ## 第 6 步：收尾
 
-1. 在书库内时，在 `<书库>/README.md`「全书提炼索引」表的末尾加一行：分类、书名链接（路径里的空格写成 `%20`）、作者、完成日期。
+1. 在书库内时，在 `<书库>/README.md`「全书提炼索引」表的末尾加一行：分类、书名链接（路径里的空格写成 `%20`）、作者、完成日期。然后运行 `uv run <书库>/scripts/check-library.py`，退出码应为 0。
 2. 删除 `<工作>`。
 3. 向用户汇报：
    - 笔记路径，章节数和金句数；
