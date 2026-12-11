@@ -1,7 +1,7 @@
 # 全书提炼格式规范
 
-全书提炼的唯一规范。骨架见同 skill 的 `assets/template.md`；完整范例是本机的《黑天鹅》笔记（存在时读其中一章作风格参照）：
-`~/Library/Mobile Documents/com~apple~CloudDocs/iCloud-Books/思维与认知/塔勒布/黑天鹅：如何应对不可知的未来 - 纳西姆·尼古拉斯·塔勒布.md`
+全书提炼的唯一规范。骨架见同 skill 的 `assets/template.md`；完整范例是本机的《The Black Swan》笔记（存在时读其中一章作风格参照）：
+`~/Library/Mobile Documents/com~apple~CloudDocs/iCloud-Books/思维与认知/塔勒布/The Black Swan - Nassim Nicholas Taleb.md`
 
 ## 存放与属性
 

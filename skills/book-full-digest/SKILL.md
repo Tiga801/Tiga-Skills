@@ -57,7 +57,7 @@ disable-model-invocation: true
 先读：
 - 格式规范：<skill 目录>/references/format.md
 - 骨架：<skill 目录>/assets/template.md，看其中「部分」和「章」的写法
-- 风格参照（文件存在时读其中一章）：format.md 开头写的《黑天鹅》笔记
+- 风格参照（文件存在时读其中一章）：format.md 开头写的《The Black Swan》笔记
 
 原文：<工作>/text/NNN.txt …（PDF 写成：<工作>/pages.txt 第 a–b 页）。
 - 原文里的 [图片：images/x.jpg] 用 Read 工具查看，路径是 <工作>/images/x.jpg；PDF 的图片页用 Read 工具按页读 <书>。
