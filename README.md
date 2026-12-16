@@ -63,6 +63,24 @@ uv run skills/tiga-skills/scripts/skills.py check     # 核对清单、依赖、
 
 全书提炼和超过 8 万字的核心观点提炼支持分组处理。可用时由子 Agent 并行处理，否则由当前 Agent 按组号顺序完成。两种方式共用 `plan.md`、`parts/` 和校验步骤，可从未完成的组继续。
 
+## 导出到桌面应用
+
+按名称导出，默认同时生成两种格式。也可以用 `--for gemini` 或 `--for grok-bot` 只生成一种。
+
+```bash
+uv run skills/tiga-skills/scripts/skills.py export grilling writing-for-agents
+uv run skills/tiga-skills/scripts/skills.py export proofread-markdown --for gemini
+```
+
+| 本地文件 | 用法 |
+| --- | --- |
+| `.tiga/exports/gemini/<name>.zip` | 在 Gemini 的 Skills 页面上传 ZIP。压缩包根目录有 `SKILL.md`，参考文件保留相对路径。 |
+| `.tiga/exports/grok-bot/<name>.md` | 核对内容后，将全文粘贴到 Grok Bot 对话中，请它保存为私有技能。参考文件和许可声明附在正文后。 |
+
+依赖按 `requires` 递归导出，每个 skill 一份，按输出顺序先保存依赖。导出只写本机，重复运行会替换同名产物。修改源文件后需重新导出，并在应用中更新副本。导出的文件不进入 Git。
+
+导出范围为技能根目录、`references/` 和 `assets/` 中的 Markdown、纯文本及许可证。含符号链接的技能会被拒绝。含 `scripts/` 的技能默认留在本地，若正文有独立可用的桌面部分，以独占一行的 `<!-- END DESKTOP -->` 为截止标记。例如 `proofread-markdown` 桌面版只出审校意见，应用修改仍在本地进行。导出前请核对文件访问、工具和账户权限，导出成功不代表应用已启用该技能。
+
 ## 外部 skill
 
 外部 skill 以副本形式提交在 `skills/<name>/`，保留上游许可证，锁定的 commit 记录在 `skills.lock.json`。本地改过的副本需要三方合并，流程见 `skills/tiga-skills/SKILL.md`。
@@ -71,7 +89,7 @@ uv run skills/tiga-skills/scripts/skills.py check     # 核对清单、依赖、
 2. 确认差异后，运行预览末尾带 `--apply ID` 的完整命令。编号绑定本批名称、来源、锁定版本和目标提交。若其中一项变化，或只想采纳一部分，按新的范围重新预览并确认。
 3. 运行 `install` 刷新列表，再运行 `check`。
 
-`install` 和 `update`（含预览）共用 `.tiga/write.lock`。有其他进程正在写入时，等它退出再重试。系统自动释放锁，无需删除文件。
+`install`、`update`（含预览）和 `export` 共用 `.tiga/write.lock`。有其他进程正在写入时，等它退出再重试。系统自动释放锁，无需删除文件。
 
 ## 测试
 

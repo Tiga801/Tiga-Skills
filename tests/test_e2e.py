@@ -23,6 +23,8 @@
 17. 安装帮助没列出本地安装目录，或查看帮助时写入了链接
 18. 并发写入，或采纳未预览的版本
 19. doctor 混淆实际加载与静态检查，漏报同名冲突、调用策略不一致或项目未受信任
+20. 导出遗漏引用、许可或依赖，打包了私有文件，或更改了原件
+21. 本地脚本、越界链接、未知名称或依赖环导致不可用的导出包
 """
 
 import fcntl
@@ -35,6 +37,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+import zipfile
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "skills" / "tiga-skills" / "scripts" / "skills.py"
@@ -422,6 +425,105 @@ class SkillsE2E(unittest.TestCase):
         out = self.doctor(ok=False)
         for value in ("Codex", "重复", "tiga-skills", "停用", "alpha"):
             self.assertIn(value, out)
+
+    # ---------- export ----------
+
+    def test_export_packages_only_portable_files_and_repeats_cleanly(self):
+        self.basic_manifest()
+        skill = self.repo / "skills/alpha"
+        write_skill(skill, "alpha", "参考 [示例](references/example.md)，可派 sub-agent。")
+        for rel in ("references/example.md", "RULES.md", "LICENSE", ".private.md",
+                    "agents/openai.yaml", "tests/test.md", "references/.hidden.md", "__pycache__/x.pyc"):
+            file = skill / rel
+            file.parent.mkdir(exist_ok=True)
+            file.write_text(f"内容 {rel}\n")
+        original = (skill / "SKILL.md").read_bytes()
+        self.cli("export", "alpha")
+        out = self.repo / ".tiga/exports"
+        archive = out / "gemini/alpha.zip"
+        before = archive.read_bytes()
+        with zipfile.ZipFile(archive) as z:
+            self.assertEqual(set(z.namelist()), {"SKILL.md", "RULES.md", "references/example.md", "LICENSE.txt"})
+            self.assertEqual(z.read("LICENSE.txt"), (skill / "LICENSE").read_bytes())
+            self.assertIn("自行", z.read("SKILL.md").decode())
+        text = (out / "grok-bot/alpha.md").read_text()
+        for included in ("alpha", "内容 references/example.md", "内容 LICENSE", "内容 RULES.md"):
+            self.assertIn(included, text)
+        self.assertNotIn("hidden", text)
+        self.cli("export", "alpha")
+        self.assertEqual(archive.read_bytes(), before)
+        self.assertEqual((skill / "SKILL.md").read_bytes(), original)
+        self.assertFalse((self.repo / ".tiga/installed.json").exists())
+        self.assertFalse((self.home / ".agents").exists())
+
+    def test_export_dependencies_once_and_only_selected_format(self):
+        self.basic_manifest()
+        write_skill(self.repo / "skills/guide", "guide")
+        write_skill(self.repo / "skills/terms", "terms")
+        with (self.repo / "skills.toml").open("a") as f:
+            f.write('requires = ["guide"]\n'
+                    '[skills.guide]\nzh = "指南"\ntargets = ["user"]\nrequires = ["terms"]\n'
+                    '[skills.terms]\nzh = "术语"\ntargets = ["user"]\n')
+        log = self.cli("export", "alpha", "guide", "--for", "grok-bot")
+        out = self.repo / ".tiga/exports"
+        self.assertFalse((out / "gemini").exists())
+        self.assertEqual([Path(line).stem for line in log.splitlines()], ["terms", "guide", "alpha"])
+        self.assertEqual(sorted(p.stem for p in (out / "grok-bot").iterdir()), ["alpha", "guide", "terms"])
+        self.assertIn("guide", (out / "grok-bot/alpha.md").read_text())
+
+    def test_export_local_only_and_explicit_desktop_boundary(self):
+        self.basic_manifest()
+        skill = self.repo / "skills/alpha"
+        (skill / "scripts").mkdir()
+        (skill / "scripts/task.py").write_text("print(123)")
+        self.assertIn("本地", self.cli("export", "alpha", ok=False))
+        out = self.repo / ".tiga/exports"
+        self.assertFalse(out.exists())
+        write_skill(skill, "alpha", "列出意见\n<!-- END DESKTOP -->\n改写本机文件")
+        self.assertIn("tiga-skills 需要本地", self.cli("export", "alpha", "tiga-skills", ok=False))
+        self.assertFalse(out.exists())
+        self.cli("export", "alpha", "--for", "gemini")
+        with zipfile.ZipFile(out / "gemini/alpha.zip") as z:
+            self.assertEqual(z.namelist(), ["SKILL.md"])
+            text = z.read("SKILL.md").decode()
+            self.assertIn("列出意见", text)
+            self.assertNotIn("改写本机文件", text)
+            self.assertNotIn("END DESKTOP", text)
+        self.assertFalse((out / "grok-bot").exists())
+
+    def test_export_inline_marker_cannot_enable_local_skill(self):
+        self.basic_manifest()
+        write_skill(self.repo / "skills/tiga-skills", "tiga-skills", "示例：`<!-- END DESKTOP -->`")
+        self.assertIn("需要本地脚本", self.cli("export", "tiga-skills", ok=False))
+        self.assertFalse((self.repo / ".tiga/exports").exists())
+
+    def test_export_rejects_missing_names_dependencies_and_cycles(self):
+        self.basic_manifest()
+        self.cli("export", ok=False)
+        self.assertIn("未登记", self.cli("export", "alpha", "../other", ok=False))
+        with (self.repo / "skills.toml").open("a") as f:
+            f.write('requires = ["absent"]\n')
+        self.assertIn("absent", self.cli("export", "alpha", ok=False))
+        self.basic_manifest()
+        with (self.repo / "skills.toml").open("a") as f:
+            f.write('requires = ["alpha"]\n')
+        self.assertIn("循环", self.cli("export", "alpha", ok=False))
+        self.assertFalse((self.repo / ".tiga/exports").exists())
+
+    def test_export_rejects_links_and_honors_write_lock(self):
+        self.basic_manifest()
+        root = self.repo / ".tiga"
+        root.mkdir()
+        with (root / "write.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertIn("正在写入", self.cli("export", "alpha", ok=False))
+        link = self.repo / "skills/alpha/ref.md"
+        link.symlink_to(self.repo / "README.md")
+        self.assertIn("链接", self.cli("export", "alpha", ok=False))
+        link.unlink()
+        (root / "exports").symlink_to(self.home)
+        self.assertIn("链接", self.cli("export", "alpha", ok=False))
+        self.assertFalse((self.home / "gemini").exists())
 
     # ---------- update ----------
 

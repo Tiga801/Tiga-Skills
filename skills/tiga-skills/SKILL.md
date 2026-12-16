@@ -1,6 +1,6 @@
 ---
 name: tiga-skills
-description: Manage the Tiga-Skills library at ~/Projects/Tiga/Skills. Use when adding, removing, installing, checking, updating, or discovering skills, or diagnosing missing skills across local agents.
+description: Manage the Tiga-Skills library at ~/Projects/Tiga/Skills. Use when adding, removing, installing, checking, updating, discovering or exporting skills, or diagnosing missing skills across local agents.
 ---
 
 # Tiga-Skills 管理
@@ -17,6 +17,7 @@ description: Manage the Tiga-Skills library at ~/Projects/Tiga/Skills. Use when 
 uv run skills/tiga-skills/scripts/skills.py install           # 按清单创建、修复、清理链接，刷新 README skill 列表
 uv run skills/tiga-skills/scripts/skills.py check             # 只读检查，有问题时退出码为 1
 uv run skills/tiga-skills/scripts/skills.py doctor            # 诊断本机各工具的技能加载情况
+uv run skills/tiga-skills/scripts/skills.py export <name> [name...] [--for gemini|grok-bot]
 uv run skills/tiga-skills/scripts/skills.py update [name...]  # 预览外部 skill 的上游变化
 uv run skills/tiga-skills/scripts/skills.py update [name...] --apply ID
 ```
@@ -31,6 +32,12 @@ uv run skills/tiga-skills/scripts/skills.py update [name...] --apply ID
 排查 skill 未加载时运行 `doctor`。分别汇报已核实、未验证和因项目未受信任而跳过的项目。不要替用户修改信任设置。
 
 写入命令共用仓库锁，遇到占用时等其他进程结束后重试，保留锁文件。每个流程结束前运行 `check`，如实报告结果。
+
+## 导出桌面版
+
+1. 按用户指定的名称运行 `export`。默认生成 Gemini ZIP 和 Grok Bot Markdown，可用 `--for` 限定格式。先导出 `requires` 声明的依赖。
+2. 核对 `.tiga/exports/` 下的产物、引用、许可声明和工具要求。含 `scripts/` 的技能仅当 `SKILL.md` 用独占一行的 `<!-- END DESKTOP -->` 标出独立可用的部分时才导出，且不打包脚本。保留本地版的完整工作流。
+3. 告知用户文件路径、依赖顺序和功能限制。生成本地文件后停止，未经授权不上传、分享或写入账户。
 
 ## 新增自写 skill
 

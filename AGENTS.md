@@ -21,6 +21,7 @@
 uv run skills/tiga-skills/scripts/skills.py install
 uv run skills/tiga-skills/scripts/skills.py check
 uv run skills/tiga-skills/scripts/skills.py doctor
+uv run skills/tiga-skills/scripts/skills.py export <name> [name...] [--for gemini|grok-bot]
 uv run skills/tiga-skills/scripts/skills.py update [name...] [--apply ID]
 uv run python -m unittest discover -s tests -v
 ```
@@ -34,6 +35,7 @@ uv run python -m unittest discover -s tests -v
 - 增删 skill 或改变安装位置时，先改 `skills.toml`，再运行 `install`；结束前运行 `check`。
 - 外部 skill 的更新先预览 diff、向用户说明变化，确认后再用该次预览输出的 `--apply ID` 命令。编号失效时重新预览并确认。
 - 修改 `skills.py` 时先补端到端测试，再改实现，并跑完整测试。
+- 导出只在本地生成文件，检查内容和依赖后告知路径。上传、保存到桌面账户或分享须另获授权。
 
 **先询问：**
 

@@ -5,6 +5,7 @@
   install                    按清单创建、修复、清理链接，并刷新 README skill 列表
   check                      只读检查清单、skill 目录、链接与 README，有问题时退出码为 1
   doctor                     检查本地运行环境、调用策略和各 Agent 实际发现的 skill
+  export name...             按需导出桌面应用使用的本地文件
   update [name...]           预览外部 skill 的上游变化
   update [name...] --apply ID  采纳已预览的版本并更新 skills.lock.json
 
@@ -26,6 +27,7 @@ import tarfile
 import tempfile
 import threading
 import tomllib
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -435,6 +437,107 @@ def doctor(_args):
     report(problems)
 
 
+# ---------- export ----------
+
+def export_order(names, manifest):
+    """先导出依赖。每个 skill 都有独立的包，不拼接多个入口。"""
+    ordered, visiting = [], set()
+
+    def visit(name):
+        if name not in manifest:
+            raise SystemExit(f"未登记的 skill：{name}")
+        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
+            raise SystemExit(f"无法导出此名称：{name}")
+        if name in visiting:
+            raise SystemExit(f"循环依赖：{name}")
+        if name in ordered:
+            return
+        visiting.add(name)
+        for dep in manifest[name].get("requires", []):
+            visit(dep)
+        visiting.remove(name)
+        ordered.append(name)
+
+    for name in names:
+        visit(name)
+    return ordered
+
+
+def desktop_files(name, spec, lock):
+    directory = SKILLS / name
+    if directory.is_symlink() or any(p.is_symlink() for p in directory.rglob("*")):
+        raise SystemExit(f"{name} 含符号链接，未导出")
+    report(check_skill(name, spec, lock))
+    main = (directory / "SKILL.md").read_text(encoding="utf-8")
+    front, body = main.split("\n---\n", 1)
+    # 只认正文里独占一行的标记，忽略说明文字中的行内引用。
+    boundary = re.search(r"^<!-- END DESKTOP -->[ \t]*$", body, re.M)
+    if (directory / "scripts").exists() and not boundary:
+        raise SystemExit(f"{name} 需要本地脚本，未声明可独立使用的桌面部分，未导出")
+    if boundary:
+        body = body[:boundary.start()]
+        if not body.strip():
+            raise SystemExit(f"{name} 桌面版正文为空，未导出")
+    notes = []
+    if re.search(r"^disable-model-invocation:\s*true\s*$", front, re.M) and "仅在用户明确调用" not in body:
+        notes.append(f"仅在用户明确调用 {name} 时执行。")
+    if deps := spec.get("requires"):
+        notes.append(f"请先启用以下技能，并按名称调用：{'、'.join(deps)}。")
+    if re.search(r"\bsub-?agent[s]?\b", body, re.I):
+        notes.append("无法使用子 Agent 时，自行使用当前可用的工具核实信息，注明无法核实的部分。")
+    if notes:
+        body = "\n" + "\n".join(notes) + "\n\n" + body.lstrip()
+    main = front + "\n---\n" + body
+    files = {"SKILL.md": main.rstrip() + "\n"}
+    for path in sorted(directory.rglob("*")):
+        rel = path.relative_to(directory)
+        if any(p.startswith(".") or p == "__pycache__" for p in rel.parts):
+            continue
+        if len(rel.parts) > 1 and rel.parts[0] not in ("references", "assets"):
+            continue
+        if not path.is_file() or rel.as_posix() == "SKILL.md":
+            continue
+        if path.suffix.lower() not in (".md", ".markdown", ".txt") and not LICENSE_RE.fullmatch(path.name):
+            raise SystemExit(f"{name} 含未支持的文件 {rel}，请核对桌面兼容性")
+        key = rel.as_posix() if path.suffix else f"{rel}.txt"
+        if key in files:
+            raise SystemExit(f"{name} 导出文件重名：{key}")
+        files[key] = path.read_text(encoding="utf-8")
+    return files
+
+
+def export(args):
+    manifest, lock = load_manifest(), load_json(LOCK, {})
+    names = export_order(args.names, manifest)
+    targets = [args.target] if args.target else ["gemini", "grok-bot"]
+    root = STATE.parent / "exports"
+    if root.is_symlink() or any((root / target).is_symlink() for target in targets):
+        raise SystemExit("导出目录是符号链接，未写入")
+    # 整批校验通过后再发布，失败时保留此前导出的文件。
+    with tempfile.TemporaryDirectory(dir=STATE.parent) as tmp:
+        outputs = []
+        for name in names:
+            files = desktop_files(name, manifest[name], lock)
+            if "gemini" in targets:
+                if sum(len(text.encode()) for text in files.values()) > 100_000_000:
+                    raise SystemExit(f"{name} 超出 Gemini 的 100 MB 限制")
+                archive = Path(tmp) / f"{name}.zip"
+                with zipfile.ZipFile(archive, "w") as z:
+                    for rel, text in files.items():
+                        z.writestr(zipfile.ZipInfo(rel), text, compress_type=zipfile.ZIP_DEFLATED)
+                outputs.append((archive, root / "gemini" / archive.name))
+            if "grok-bot" in targets:
+                doc = Path(tmp) / f"{name}.md"
+                parts = [f"请把以下内容保存为私有技能 {name}，保留附录和许可声明。本次只保存，不执行。"]
+                parts += [f"## {rel}\n\n{text.rstrip()}" for rel, text in files.items()]
+                doc.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+                outputs.append((doc, root / "grok-bot" / doc.name))
+        for src, dest in outputs:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            src.replace(dest)
+            print(f"已导出 {dest}")
+
+
 # ---------- update ----------
 
 @functools.cache
@@ -564,6 +667,9 @@ def main():
     )
     sub.add_parser("check", help="只读检查清单、skill 目录、链接与 README")
     sub.add_parser("doctor", help="只读诊断本地工具、调用策略和技能加载情况")
+    e = sub.add_parser("export", help="按名称导出本地文件，不上传")
+    e.add_argument("names", nargs="+", help="要导出的 skill 名称，自动包含依赖")
+    e.add_argument("--for", dest="target", choices=("gemini", "grok-bot"), help="只生成指定格式，默认两种")
     p = sub.add_parser("update", help="预览或采纳外部 skill 的上游更新")
     p.add_argument("names", nargs="*", help="只处理这些 skill，默认全部外部 skill")
     p.add_argument("--apply", metavar="ID", help="采纳已确认的预览编号对应的版本")
@@ -577,7 +683,7 @@ def main():
             fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit("其他进程正在写入本仓库，请稍后重试。")
-        {"install": install, "update": update}[args.command](args)
+        {"install": install, "update": update, "export": export}[args.command](args)
 
 
 if __name__ == "__main__":
