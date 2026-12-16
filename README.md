@@ -1,19 +1,21 @@
 # Tiga-Skills
 
-个人 Agent Skills 库：可跨项目复用的自写 skill 与精选外部 skill 集中在 `skills/`，由 `skills.toml` 统一描述，通过符号链接提供给 Claude Code 与 Codex 的用户级和项目级目录。只服务单个项目的 skill 直接放在该项目仓库的 `.agents/skills/`。
+个人多 Agent 共享技能库。可跨项目复用的自写 skill 和精选外部 skill 集中在 `skills/`，由 `skills.toml` 记录来源、依赖和安装位置。Codex、Claude Code、Grok Build 和 Antigravity 通过本地符号链接共用同一份文件。
+
+只服务单个项目的 skill 放在该项目的 `.agents/skills/`。全局 Agent 规则由 Tiga-Configs 仓库的 `agents/GLOBAL-CONFIG.md` 统一维护。
 
 ## 快速开始
 
-需要 Python 3.11.4+ 与 git。
+以下命令使用 Git、uv 和 Python 3.11.4+。
 
 ```bash
 git clone git@github.com:Tiga801/Tiga-Skills.git ~/Projects/Tiga/Skills
 cd ~/Projects/Tiga/Skills
-python3 skills/tiga-skills/scripts/skills.py install   # 建立链接
-python3 skills/tiga-skills/scripts/skills.py check     # 检查
+uv run skills/tiga-skills/scripts/skills.py install   # 建立链接并刷新下方清单
+uv run skills/tiga-skills/scripts/skills.py check     # 核对清单、依赖、链接和 README
 ```
 
-之后在任意 agent 会话中让 `tiga-skills` 处理增删、更新与发现。
+之后可在能读写本地仓库并运行命令的 Agent 会话中，用 `tiga-skills` 管理技能。
 
 ## Skill 列表
 
@@ -22,8 +24,8 @@ python3 skills/tiga-skills/scripts/skills.py check     # 检查
 <!-- BEGIN SKILL LIST -->
 | 名称 | 来源 | 安装位置 | 描述 |
 | --- | --- | --- | --- |
-| book-full-digest | 自写 | 用户级 | 把非虚构电子书（epub 或文本型 pdf）逐章提炼成 Obsidian 全书提炼（不读原书也能掌握全书）：子 agent 分组并行提炼，脚本抽取原文、逐字校验金句与格式；仅手动调用。 |
-| core-digest | 自写 | 用户级 | 从非虚构电子书（epub 或文本型 pdf）或 Markdown 文档中提炼 5–12 个核心观点及核心示例，写成 5000 字以内的 Markdown，脚本逐字校验金句与格式；依赖 book-full-digest，仅手动调用。 |
+| book-full-digest | 自写 | 用户级 | 把非虚构电子书（epub 或文本型 pdf）逐章提炼成 Obsidian 全书笔记。支持分组并行或顺序提炼，脚本抽取原文、逐字校验金句并检查格式。仅手动调用。 |
+| core-digest | 自写 | 用户级 | 从非虚构电子书（epub 或文本型 pdf）或 Markdown 文档中提炼 5–12 个核心观点及示例，写成 5000 字以内的 Markdown。长文支持分组并行或顺序提炼，脚本逐字校验金句并检查格式。依赖 book-full-digest，仅手动调用。 |
 | domain-modeling | `mattpocock/skills` @ `3e16bfa` | 用户级 | 构建并打磨项目的领域模型，维护 GLOSSARY.md 与 ADR；grill-with-docs 的依赖。 |
 | frontend-design | `anthropics/skills` @ `ca45fc4` | 项目 `~/Projects/Tiga/Website` | UI 视觉设计指南：先定配色、字体、布局并对照需求自查，避开 AI 生成页面的常见套路。 |
 | grill-with-docs | `mattpocock/skills` @ `4ae2317` | 用户级 | 以追问方式打磨计划或设计，同时沉淀 ADR 与术语表；依赖 grilling 与 domain-modeling。 |
@@ -38,10 +40,20 @@ python3 skills/tiga-skills/scripts/skills.py check     # 检查
 
 ## 安装位置
 
-| 目标 | 链接位置 |
-| --- | --- |
-| `user` | `~/.claude/skills/<name>`（Claude Code）、`~/.agents/skills/<name>`（Codex） |
-| `project:<路径>` | `<路径>/.agents/skills/<name>`；缺失时创建 `<路径>/.claude/skills -> ../.agents/skills` |
+| 本地工具 | 用户级 `user` | 项目级 `project:<路径>` |
+| --- | --- | --- |
+| [Codex](https://learn.chatgpt.com/docs/build-skills)、[Grok Build](https://docs.grok.com/build/features/skills-plugins-marketplaces)（`grok`）、[Antigravity](https://antigravity.google/docs/skills/)（`agy`） | `~/.agents/skills/<name>` | `<路径>/.agents/skills/<name>` |
+| [Claude Code](https://code.claude.com/docs/en/skills) | `~/.claude/skills/<name>` | `<路径>/.claude/skills` 缺失时，创建指向 `../.agents/skills` 的链接 |
+
+`check` 只核对仓库和本地链接。若项目 skill 未出现，还要检查工具的项目授权。例如，在项目根目录运行 `grok inspect --json`，查看 `projectTrusted` 和 `skills`。Grok Build 会跳过未受信任项目的 skill。
+
+**桌面应用**的账户技能库单独管理。[Grok Bot](https://docs.grok.com/grok-bot/skills-routines-and-automations) 可在对话中保存 skill，并为指定 Bot 启用。[Gemini 桌面版](https://support.google.com/gemini/answer/17094296) 可上传 `SKILL.md`、技能目录或 ZIP。运行 `install` 不会上传或更新账户中的副本。使用依赖本地脚本、文件路径或其他 skill 的工作流前，先确认运行环境支持这些依赖。
+
+## 手动调用
+
+`book-full-digest`、`core-digest` 和 `proofread-markdown` 仅在用户明确调用时运行。例如，在 Codex 中输入 `$core-digest 文章.md`，在 Claude Code、Grok Build 或 Antigravity CLI 中输入 `/core-digest 文章.md`。
+
+全书提炼和超过 8 万字的核心观点提炼支持分组处理。可用时由子 Agent 并行处理，否则由当前 Agent 按组号顺序完成。两种方式共用 `plan.md`、`parts/` 和校验步骤，可从未完成的组继续。
 
 ## 外部 skill
 
@@ -50,5 +62,5 @@ python3 skills/tiga-skills/scripts/skills.py check     # 检查
 ## 测试
 
 ```bash
-python3 -m unittest discover -s tests -v
+uv run python -m unittest discover -s tests -v
 ```

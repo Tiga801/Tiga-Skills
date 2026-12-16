@@ -1,0 +1,5 @@
+interface:
+  display_name: "中文审校"
+  short_description: "审校 Markdown 文档的中文表达，先列出修改建议，经你确认后再改文件"
+policy:
+  allow_implicit_invocation: false

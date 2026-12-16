@@ -14,7 +14,7 @@ extract 覆盖的失败方式：
 5. 表格被压成一段文字；图片没有导出，或正文里没有位置标记；head、style、script 里的文字混进正文
 6. 脚注序号残留在正文里（金句逐字校验会因此失败），或脚注正文被丢掉
 7. 元数据（书名、作者、出版社）没有写进 toc.md
-8. PDF：缺页码标记；有书签时页码范围错误；没有书签时没有提示
+8. PDF：缺页码标记；有书签时页码范围错误；没有书签时没有提示；图片页清单混入特定工具的指令
 9. 扫描版 PDF 没有被识别（退出码 3）
 10. 文件不存在或格式不支持时没有明确报错（退出码 2）
 
@@ -185,7 +185,7 @@ PDF_PAGES = [
 ]
 
 
-def build_pdf(path, outline=True, blank=False):
+def build_pdf(path, outline=True, blank=False, image_page=None):
     import pymupdf
 
     doc = pymupdf.open()
@@ -193,6 +193,9 @@ def build_pdf(path, outline=True, blank=False):
         page = doc.new_page()
         if not blank:
             page.insert_text((72, 72), text, fontname="china-s", fontsize=11)
+        if page.number + 1 == image_page:
+            pixel = pymupdf.Pixmap(pymupdf.csRGB, 1, 1, bytes([255, 0, 0]), False)
+            page.insert_image(pymupdf.Rect(72, 140, 96, 164), pixmap=pixel)
     if outline:
         doc.set_toc([[1, "第一章 火鸡", 2], [1, "第二章 天鹅", 3]])
     doc.save(path)
@@ -316,6 +319,12 @@ class ExtractPdfTest(unittest.TestCase):
             [(r[2], r[3]) for r in toc_rows(self.out)],
             [("第一章 火鸡", "2–3"), ("第二章 天鹅", "3–3")],
         )
+
+    def test_image_pages_list_only_page_numbers(self):
+        result = self.extract(image_page=2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = (self.out / "toc.md").read_text(encoding="utf-8").splitlines()
+        self.assertIn("- 含图片的页：2", lines)
 
     def test_no_outline(self):
         result = self.extract(outline=False)

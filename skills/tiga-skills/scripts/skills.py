@@ -32,9 +32,9 @@ STATE = ROOT / ".tiga" / "installed.json"
 CACHE = ROOT / ".tiga" / "cache"
 README = ROOT / "README.md"
 BEGIN, END = "<!-- BEGIN SKILL LIST -->", "<!-- END SKILL LIST -->"
-# Claude Code 与 Codex 的用户级 skill 目录
+# 用户级目录分别供 Claude Code 和读取共享目录的 Agent 使用
 USER_DIRS = (".claude/skills", ".agents/skills")
-# 项目里 .claude/skills 指向的位置，Codex 直接读取 .agents/skills
+# 项目里的 .claude/skills 指向同一项目的共享目录
 BRIDGE = "../.agents/skills"
 LICENSE_RE = re.compile(r"^(licen[cs]e|copying)(\.\w+)?$", re.I)
 ESCAPE_RE = re.compile(r"\]\((\.\./[^)\s]*)\)")
@@ -396,7 +396,14 @@ def update(args):
 def main():
     parser = argparse.ArgumentParser(description="Tiga-Skills 管理脚本")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("install", help="按清单创建、修复、清理链接并刷新 README")
+    sub.add_parser(
+        "install", help="按清单创建、修复、清理链接并刷新 README",
+        description=(
+            "用户级 skill 安装到共享目录 ~/.agents/skills 和 Claude Code 的 ~/.claude/skills。"
+            "项目级 skill 安装到项目的 .agents/skills，缺少 .claude/skills 时创建指向共享目录的链接。"
+            "仅管理本地链接，不同步到桌面应用的账户技能库。"
+        ),
+    )
     sub.add_parser("check", help="只读检查清单、skill 目录、链接与 README")
     p = sub.add_parser("update", help="预览或采纳外部 skill 的上游更新")
     p.add_argument("names", nargs="*", help="只处理这些 skill，默认全部外部 skill")

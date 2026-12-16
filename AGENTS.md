@@ -1,6 +1,8 @@
 # Tiga-Skills
 
-个人 Agent Skills 库：可跨项目复用的自写 skill 与精选外部 skill 的唯一来源，通过符号链接提供给 Claude Code 与 Codex。只服务单个项目的 skill 放在该项目仓库的 `.agents/skills/`，不收进本仓库。
+本仓库统一管理可跨项目复用的自写 skill 与精选外部 skill。Codex、Grok Build 和 Antigravity 共用 `.agents/skills/`，Claude Code 通过 `.claude/skills/` 读取同一份源文件。Grok Bot 和 Gemini 桌面版的账户技能库单独管理，详见 [README](README.md#安装位置)。
+
+只服务单个项目的 skill 放在该项目的 `.agents/skills/`。全局 Agent 规则由 `~/Projects/Tiga/Configs/agents/GLOBAL-CONFIG.md` 统一维护。
 
 ## 结构
 
@@ -16,9 +18,10 @@
 ## 命令
 
 ```bash
-python3 skills/tiga-skills/scripts/skills.py install|check
-python3 skills/tiga-skills/scripts/skills.py update [name...] [--apply]
-python3 -m unittest discover -s tests -v
+uv run skills/tiga-skills/scripts/skills.py install
+uv run skills/tiga-skills/scripts/skills.py check
+uv run skills/tiga-skills/scripts/skills.py update [name...] [--apply]
+uv run python -m unittest discover -s tests -v
 ```
 
 具体流程见 `skills/tiga-skills/SKILL.md`。

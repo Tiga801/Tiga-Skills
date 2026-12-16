@@ -455,7 +455,7 @@ def extract_pdf(path, out):
         *(f"- {k}：{oneline(v)}" for k, v in (doc.metadata or {}).items() if k in ("title", "author") and v),
         f"- 页数：{len(texts)}",
         f"- 总字数：{sum(nonspace(t) for t in texts)}",
-        f"- 含图片的页：{'、'.join(pics) if pics else '无'}（用 Read 工具按页查看）",
+        f"- 含图片的页：{'、'.join(pics) if pics else '无'}",
         "- 正文：pages.txt，每页前有 <!-- page N --> 标记",
         "",
     ]

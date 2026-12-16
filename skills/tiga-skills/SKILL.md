@@ -5,7 +5,7 @@ description: Manage the Tiga-Skills library at ~/Projects/Tiga/Skills. Use when 
 
 # Tiga-Skills 管理
 
-仓库位于 `~/Projects/Tiga/Skills`，以下命令都在仓库根目录执行。
+仓库位于 `~/Projects/Tiga/Skills`。以下命令都在仓库根目录执行，需要本地文件访问权限、Git、uv 和 Python 3.11.4+。只有读取权限时可审查清单和链接，说明哪些操作未执行。
 
 - `skills.toml`：唯一权威来源，记录有哪些 skill、装到哪里、外部 skill 的来源。
 - `skills/<name>/`：每个 skill 的实际文件；外部 skill 是锁定版本的副本。
@@ -14,21 +14,26 @@ description: Manage the Tiga-Skills library at ~/Projects/Tiga/Skills. Use when 
 确定性操作一律交给脚本：
 
 ```bash
-python3 skills/tiga-skills/scripts/skills.py install           # 按清单创建、修复、清理链接，刷新 README skill 列表
-python3 skills/tiga-skills/scripts/skills.py check             # 只读检查，有问题时退出码为 1
-python3 skills/tiga-skills/scripts/skills.py update [name...]  # 预览外部 skill 的上游变化
-python3 skills/tiga-skills/scripts/skills.py update [name...] --apply
+uv run skills/tiga-skills/scripts/skills.py install           # 按清单创建、修复、清理链接，刷新 README skill 列表
+uv run skills/tiga-skills/scripts/skills.py check             # 只读检查，有问题时退出码为 1
+uv run skills/tiga-skills/scripts/skills.py update [name...]  # 预览外部 skill 的上游变化
+uv run skills/tiga-skills/scripts/skills.py update [name...] --apply
 ```
 
-安装位置：`user` 链接到 `~/.claude/skills/<name>`（Claude Code）与 `~/.agents/skills/<name>`（Codex）；`project:<路径>` 链接到 `<路径>/.agents/skills/<name>`，缺失时创建 `<路径>/.claude/skills -> ../.agents/skills`。脚本只改动指向本仓库 `skills/` 的链接，目标位置被其他内容占用时报错并跳过。
+本地安装有两个范围。
 
-每个流程结束前运行 `check`，把结果如实告诉用户。
+- `user` 将每个 skill 链接到 `~/.agents/skills/`（Codex、Grok Build、Antigravity 共享）和 `~/.claude/skills/`（Claude Code）。
+- `project:<路径>` 将 skill 链接到 `<路径>/.agents/skills/`，缺少 `<路径>/.claude/skills` 时创建指向 `../.agents/skills` 的链接。
+
+只通过管理脚本维护链接。遇到其他来源的同名文件、目录或链接时保留原件，先说明冲突。Grok Bot 和 Gemini 桌面版的账户技能库由应用单独管理。
+
+每个流程结束前运行 `check`，如实报告结果。它检查本地清单、文件和链接。判断某个 Agent 是否已加载 skill 时，还需查看该工具的技能列表和项目授权。
 
 ## 新增自写 skill
 
 只服务单个项目的 skill 不收进本仓库，直接写在该项目的 `.agents/skills/<name>/`；可跨项目复用的才按以下步骤处理。
 
-1. 在 `skills/<name>/` 写 `SKILL.md`，`name` 与目录名一致。
+1. 在 `skills/<name>/` 写 `SKILL.md`，`name` 与目录名一致。仅手动调用的 skill 在正文开头说明调用条件，在 frontmatter 设置 `disable-model-invocation: true`，并在 `agents/openai.yaml` 的 `policy` 下设置 `allow_implicit_invocation: false`。
 2. 在 `skills.toml` 添加 `[skills.<name>]`，填写 `zh` 与 `targets`；它调用其他 skill 时，把它们写进 `requires`。
 3. 运行 `install`、`check`。
 

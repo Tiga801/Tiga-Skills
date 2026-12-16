@@ -2,8 +2,8 @@
 #
 # 每个 [skills.<name>] 对应 skills/<name>/：
 #   zh        README skill 列表中的中文描述
-#   targets   "user" 链接到 ~/.claude/skills 与 ~/.agents/skills；
-#             "project:<路径>" 链接到该项目的 .agents/skills（路径可用 ~）
+#   targets   "user" 链接到共享目录 ~/.agents/skills 和 Claude Code 的 ~/.claude/skills
+#             "project:<路径>" 链接到项目的 .agents/skills（路径可用 ~），供 .claude/skills 共用
 #   upstream  外部 skill 的来源仓库与目录；锁定的 commit 记录在 skills.lock.json
 #   requires  运行时调用的其他 skill；check 校验它们已登记，且装在用户级或相同项目
 
@@ -16,11 +16,11 @@ zh = "审校 Markdown 文档的中文表达：语病、误用、翻译腔、歧�
 targets = ["user"]
 
 [skills.book-full-digest]
-zh = "把非虚构电子书（epub 或文本型 pdf）逐章提炼成 Obsidian 全书提炼（不读原书也能掌握全书）：子 agent 分组并行提炼，脚本抽取原文、逐字校验金句与格式；仅手动调用。"
+zh = "把非虚构电子书（epub 或文本型 pdf）逐章提炼成 Obsidian 全书笔记。支持分组并行或顺序提炼，脚本抽取原文、逐字校验金句并检查格式。仅手动调用。"
 targets = ["user"]
 
 [skills.core-digest]
-zh = "从非虚构电子书（epub 或文本型 pdf）或 Markdown 文档中提炼 5–12 个核心观点及核心示例，写成 5000 字以内的 Markdown，脚本逐字校验金句与格式；依赖 book-full-digest，仅手动调用。"
+zh = "从非虚构电子书（epub 或文本型 pdf）或 Markdown 文档中提炼 5–12 个核心观点及示例，写成 5000 字以内的 Markdown。长文支持分组并行或顺序提炼，脚本逐字校验金句并检查格式。依赖 book-full-digest，仅手动调用。"
 targets = ["user"]
 requires = ["book-full-digest"]
 

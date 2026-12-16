@@ -4,7 +4,7 @@
 通过子进程调用真实脚本，不触碰本机配置，也不访问网络。
 
 覆盖的失败方式：
-1. 用户级链接没有同时装到 Claude Code 与 Codex 的目录
+1. 用户级链接没有同时装到共享目录与 Claude Code 目录
 2. 重复执行 install 产生多余改动
 3. install 改动或删除了不归它管理的条目（synced/、别人的链接、普通文件）
 4. 从清单移除 skill 或整个项目后，旧链接残留
@@ -20,6 +20,7 @@
 14. project: 路径不存在（如拼写错误）时，install 静默创建该目录，check 报全部正常
 15. 清单字段拼错或缺少必填字段时被静默忽略，或抛出 traceback
 16. 首次引入时覆盖了 skills/<name>/ 中已有且与上游不同的内容
+17. 安装帮助没列出本地安装目录，或查看帮助时写入了链接
 """
 
 import json
@@ -134,7 +135,14 @@ class SkillsE2E(unittest.TestCase):
 
     # ---------- install ----------
 
-    def test_install_links_user_skills_for_both_agents(self):
+    def test_install_help_lists_local_destinations_without_installing(self):
+        self.basic_manifest()
+        output = self.cli("install", "--help")
+        for directory in (".agents/skills", ".claude/skills"):
+            self.assertIn(f"~/{directory}", output)
+            self.assertFalse(os.path.lexists(self.home / directory))
+
+    def test_install_links_user_skills_to_shared_and_claude_directories(self):
         self.basic_manifest()
         self.cli("install")
         for agent_dir in (".claude/skills", ".agents/skills"):

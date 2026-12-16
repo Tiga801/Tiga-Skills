@@ -1,0 +1,5 @@
+interface:
+  display_name: "全书提炼"
+  short_description: "逐章提炼非虚构电子书，生成含论点、案例和原文摘录的 Obsidian 笔记"
+policy:
+  allow_implicit_invocation: false

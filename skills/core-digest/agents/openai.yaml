@@ -1,0 +1,5 @@
+interface:
+  display_name: "核心观点"
+  short_description: "从非虚构电子书或 Markdown 文档中提炼 5–12 个核心观点和示例"
+policy:
+  allow_implicit_invocation: false
