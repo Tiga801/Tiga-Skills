@@ -26,16 +26,16 @@ uv run skills/tiga-skills/scripts/skills.py check     # 核对清单、依赖、
 | --- | --- | --- | --- |
 | book-full-digest | 自写 | 用户级 | 把非虚构电子书（epub 或文本型 pdf）逐章提炼成 Obsidian 全书笔记。支持分组并行或顺序提炼，脚本抽取原文、逐字校验金句并检查格式。仅手动调用。 |
 | core-digest | 自写 | 用户级 | 从非虚构电子书（epub 或文本型 pdf）或 Markdown 文档中提炼 5–12 个核心观点及示例，写成 5000 字以内的 Markdown。长文支持分组并行或顺序提炼，脚本逐字校验金句并检查格式。依赖 book-full-digest，仅手动调用。 |
-| domain-modeling | `mattpocock/skills` @ `3e16bfa` | 用户级 | 构建并打磨项目的领域模型，维护 GLOSSARY.md 与 ADR；grill-with-docs 的依赖。 |
+| domain-modeling | `mattpocock/skills` @ `0cf239c` | 用户级 | 构建并打磨项目的领域模型，维护 GLOSSARY.md 与 ADR；grill-with-docs 的依赖。 |
 | frontend-design | `anthropics/skills` @ `ca45fc4` | 项目 `~/Projects/Tiga/Website` | UI 视觉设计指南：先定配色、字体、布局并对照需求自查，避开 AI 生成页面的常见套路。 |
-| grill-with-docs | `mattpocock/skills` @ `4ae2317` | 用户级 | 以追问方式打磨计划或设计，同时沉淀 ADR 与术语表；依赖 grilling 与 domain-modeling。 |
+| grill-with-docs | `mattpocock/skills` @ `0cf239c` | 用户级 | 以追问方式打磨计划或设计，同时沉淀 ADR 与术语表；依赖 grilling 与 domain-modeling。 |
 | grilling | `mattpocock/skills` @ `3e16bfa` | 用户级 | 以设计树方式分轮追问计划、决策或想法，直到达成共同理解；grill-with-docs 的依赖。 |
-| handoff | `mattpocock/skills` @ `3e16bfa` | 用户级 | 把当前会话压缩成交接文档，存到系统临时目录，供新会话或其他 agent 接手；仅手动调用。 |
+| handoff | `mattpocock/skills` @ `0cf239c` | 用户级 | 把当前会话压缩成交接文档，存到系统临时目录，供新会话或其他 agent 接手；仅手动调用。 |
 | ponytail-audit | `DietrichGebert/ponytail` @ `96608e0` | 用户级 | 对整个仓库做一次性质量审查：bug、安全、负载、测试缺口、速度与可删减代码，按优先级排序，只出报告不改代码。 |
 | proofread-markdown | 自写 | 用户级 | 审校 Markdown 文档的中文表达：语病、误用、翻译腔、歧义、长句与术语一致性；先出对比清单，确认后再改；译文走核译；仅手动调用。 |
-| retro | `mattpocock/skills` @ `3e16bfa` | 用户级 | 复盘一次编码会话，从导航、自动检查、AGENTS.md 精简、工具开销等方面提出环境改进建议；依赖 writing-for-agents，仅手动调用。 |
+| retro | `mattpocock/skills` @ `0cf239c` | 用户级 | 复盘一次编码会话，从导航、自动检查、AGENTS.md 精简、工具开销等方面提出环境改进建议；依赖 writing-for-agents，仅手动调用。 |
 | tiga-skills | 自写 | 用户级 | 管理本仓库：按清单安装用户级与项目级 skill，增删 skill，审查并采纳外部 skill 的上游更新，从关注列表发现新 skill。 |
-| writing-for-agents | `mattpocock/skills` @ `4ae2317` | 用户级 | 编写供 Agent 读取的文档（skill、AGENTS.md、CLAUDE.md）的参考：上下文指针、信息层级、完成标准与精简；retro 的依赖。 |
+| writing-for-agents | `mattpocock/skills` @ `0cf239c` | 用户级 | 编写供 Agent 读取的文档（skill、AGENTS.md、CLAUDE.md）的参考：上下文指针、信息层级、完成标准与精简；retro 的依赖。 |
 <!-- END SKILL LIST -->
 
 ## 安装位置
