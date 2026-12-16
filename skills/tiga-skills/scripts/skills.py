@@ -4,14 +4,17 @@
 以仓库根目录的 skills.toml 为唯一权威来源：
   install                    按清单创建、修复、清理链接，并刷新 README skill 列表
   check                      只读检查清单、skill 目录、链接与 README，有问题时退出码为 1
+  doctor                     检查本地运行环境、调用策略和各 Agent 实际发现的 skill
   update [name...]           预览外部 skill 的上游变化
-  update [name...] --apply   采纳上游最新版本并更新 skills.lock.json
+  update [name...] --apply ID  采纳已预览的版本并更新 skills.lock.json
 
 只依赖 Python 3.11.4+ 标准库与 git。
 """
 
 import argparse
+import fcntl
 import functools
+import hashlib
 import io
 import json
 import os
@@ -21,6 +24,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import tomllib
 from pathlib import Path
 
@@ -162,8 +166,7 @@ def install(_args):
     for link, target in sorted(desired.items()):
         if link.is_symlink() and os.readlink(link) == target:
             continue
-        if link.is_symlink() and (is_managed(link) or not link.exists()):
-            # 指向本仓库但内容不对，或已经失效的链接，可以安全替换
+        if is_managed(link):
             link.unlink()
         elif os.path.lexists(link):
             kind = f"指向 {os.readlink(link)} 的链接" if link.is_symlink() else "真实文件或目录"
@@ -228,7 +231,7 @@ def check_skill(name, spec, lock):
     if not spec.get("zh"):
         problems.append(f"skills.toml 中的 {name} 缺少 zh 描述")
     if "upstream" in spec and name not in lock:
-        problems.append(f"外部 skill {name} 尚未引入（运行 update {name} --apply）")
+        problems.append(f"外部 skill {name} 尚未引入（先运行 update {name} 预览）")
     root = directory.resolve()
     for path in sorted(directory.rglob("*")):
         rel = path.relative_to(SKILLS)
@@ -259,8 +262,7 @@ def check_requires(name, spec, manifest):
     return problems
 
 
-def check(_args):
-    manifest = load_manifest()
+def check_problems(manifest):
     lock = load_json(LOCK, {})
     problems = []
     dirs = {p.name for p in SKILLS.iterdir() if p.is_dir()}
@@ -288,7 +290,149 @@ def check(_args):
             problems.append(f"{bridge} 不是指向 {BRIDGE} 的链接，Claude Code 读不到该项目的 skill")
     if README.read_text(encoding="utf-8") != render_readme(manifest):
         problems.append("README.md skill 列表已过期（运行 install 刷新）")
-    report(problems, ok="全部正常")
+    return problems
+
+
+def check(_args):
+    report(check_problems(load_manifest()), ok="全部正常")
+
+
+# ---------- doctor ----------
+
+def local_diagnostics(manifest):
+    """只比较本库使用的布尔开关，不把正文或其他 YAML 分区当成调用策略。"""
+    problems = []
+    home = Path.home()
+    for name, spec in manifest.items():
+        directory = SKILLS / name
+        md, config = directory / "SKILL.md", directory / "agents/openai.yaml"
+        if not md.is_file():
+            continue
+        front = md.read_text(encoding="utf-8").split("\n---\n", 1)[0]
+        policy = config.read_text(encoding="utf-8") if config.is_file() else ""
+        section = re.search(r"^policy:[ \t]*(?:#[^\n]*)?\n(.*?)(?=^\S|\Z)", policy, re.M | re.S)
+        manual = re.search(r"^disable-model-invocation:\s*(true|false)\s*(?:#.*)?$", front, re.M)
+        implicit = re.search(r"^[ \t]+allow_implicit_invocation:\s*(true|false)\s*(?:#.*)?$",
+                             section[1] if section else "", re.M)
+        if ("disable-model-invocation:" in front and not manual or
+                "allow_implicit_invocation:" in policy and not implicit):
+            print(f"{name} 调用策略未验证，请核对 YAML 格式")
+        elif bool(manual and manual[1] == "true") != bool(implicit and implicit[1] == "false"):
+            problems.append(f"{name} 调用策略不一致：核对 SKILL.md 与 agents/openai.yaml")
+        if "user" in spec["targets"]:
+            for folder in (".gemini/config", ".gemini", ".gemini/antigravity-cli", ".grok", ".cursor"):
+                other = home / folder / "skills" / name / "SKILL.md"
+                if other.is_file() and other.resolve() != md.resolve():
+                    problems.append(f"{name} 同名来源：{other}")
+    return problems
+
+
+def codex_skills(roots):
+    """只请求本地技能列表，不创建对话。整个请求超时后关闭子进程。"""
+    with subprocess.Popen(["codex", "app-server", "--stdio"], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as proc:
+        timer = threading.Timer(12, proc.kill)
+        timer.start()
+        try:
+            def rpc(method, params, request_id=None):
+                request = {"jsonrpc": "2.0", "method": method, "params": params}
+                if request_id is not None:
+                    request["id"] = request_id
+                print(json.dumps(request), file=proc.stdin, flush=True)
+                if request_id is None:
+                    return
+                for line in proc.stdout:
+                    response = json.loads(line)
+                    if response.get("id") == request_id:
+                        return response["result"]
+                raise ValueError("未收到答复")
+
+            rpc("initialize", {"clientInfo": {"name": "tiga_skills", "version": "1"}}, 1)
+            rpc("initialized", {})
+            result = rpc("skills/list", {"cwds": list(map(str, roots)), "forceReload": True}, 2)
+            return {Path(row["cwd"]).resolve(): row for row in result["data"]}
+        finally:
+            timer.cancel()
+            proc.kill()
+
+
+def compare_skills(label, row, expected):
+    problems = []
+    if not isinstance(row["skills"], list):
+        raise ValueError("缺少技能列表")
+    if row.get("errors"):
+        problems.append(f"{label} 加载出错，请在该工具中查看详情")
+    count = 0
+    for name in sorted(expected):
+        matches = [s for s in row["skills"] if s["name"] == name]
+        if not matches:
+            problems.append(f"{label} 未发现 {name}")
+            continue
+        if len(matches) > 1:
+            problems.append(f"{label} 重复加载 {name}")
+            continue
+        entry = matches[0]
+        path = entry.get("path") or entry.get("source", {}).get("path")
+        if not entry.get("enabled", True) or entry.get("disabled"):
+            problems.append(f"{label} 已停用 {name}")
+        elif not path:
+            print(f"{label} {name} 来源未验证")
+        elif Path(path).resolve() != (SKILLS / name / "SKILL.md").resolve():
+            problems.append(f"{label} {name} 同名来源覆盖了本仓库版本")
+        else:
+            count += 1
+    print(f"{label} 已核实 {count}/{len(expected)}")
+    return problems
+
+
+def doctor(_args):
+    manifest = load_manifest()
+    problems = check_problems(manifest) + local_diagnostics(manifest)
+    print(f"Python {sys.version.split()[0]}（管理脚本需要 3.11.4+）")
+    if sys.version_info < (3, 11, 4):
+        problems.append("请升级 Python 至 3.11.4 或更高版本")
+    roots = [ROOT, *sorted(p for p in project_dirs(manifest) if p.is_dir() and p != ROOT)]
+    users = {n for n, s in manifest.items() if "user" in s["targets"]}
+    tools = {"uv": "uv", "git": "Git", "codex": "Codex", "grok": "Grok Build",
+             "claude": "Claude Code", "agy": "Antigravity CLI"}
+    for cmd, tool in tools.items():
+        if not shutil.which(cmd):
+            print(f"{tool} 未安装或不在 PATH，未验证")
+            continue
+        try:
+            version = subprocess.run([cmd, "--version"], capture_output=True, text=True,
+                                     check=True, timeout=5).stdout.strip().splitlines()
+            print(f"{tool} {version[0] if version else '版本未验证'}")
+            if cmd in ("uv", "git"):
+                continue
+            if cmd in ("claude", "agy"):
+                print(f"  {tool} 实际加载和项目信任未验证，请在客户端查看技能列表")
+                continue
+            if cmd == "codex":
+                rows = codex_skills(roots)
+                print("  Codex 项目信任未验证")
+            for root in roots:
+                label = f"  {tool} [{root}]"
+                project = {n for n, s in manifest.items()
+                           if root in project_dirs({n: s})}
+                if cmd == "grok":
+                    output = subprocess.run([cmd, "inspect", "--json"], cwd=root, capture_output=True,
+                                            text=True, check=True, timeout=10)
+                    row = json.loads(output.stdout)
+                    trusted = row.get("projectTrusted")
+                    if trusted is False:
+                        print(f"{label} 未受信任，跳过项目级检查：{'、'.join(sorted(project)) or '无'}")
+                        project = set()
+                    else:
+                        print(f"{label} {'已受信任' if trusted else '信任状态未验证'}")
+                else:
+                    row = rows[root]
+                problems += compare_skills(label, row, users | project)
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+            # CLI 输出可能含私人配置，失败时不回显。
+            print(f"  {tool} 未验证，请检查命令权限、版本及输出格式")
+    print("Grok Bot 和 Gemini 桌面版账户技能库未验证。")
+    report(problems)
 
 
 # ---------- update ----------
@@ -333,63 +477,77 @@ def snapshot(directory):
     }
 
 
-def vendor(cache, commit, path, dest):
-    with tempfile.TemporaryDirectory() as tmp:
-        fresh = materialize(cache, commit, path, Path(tmp) / dest.name)
-        if dest.exists():
-            shutil.rmtree(dest)
-        shutil.copytree(fresh, dest, symlinks=True)
+def preview_diff(tmp):
+    """比较实际将安装的文件，包括从上游根目录补入的许可证。"""
+    result = subprocess.run(
+        ["git", "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--", "base", "new"],
+        cwd=tmp, capture_output=True, text=True, errors="replace",
+    )
+    if result.returncode not in (0, 1):
+        raise SystemExit(f"无法预览差异：{result.stderr.strip()}")
+    print(result.stdout.rstrip() or "（上游有新提交，但安装内容没有变化）")
+
+
+def preview_id(plan):
+    # 绑定所选 skill、来源、基线和上游提交，避免并发预览相互覆盖。
+    return hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def update(args):
     manifest = load_manifest()
     external = {n: s["upstream"] for n, s in manifest.items() if "upstream" in s}
-    names = args.names or sorted(external)
+    names = list(dict.fromkeys(args.names)) or sorted(external)
     unknown = [n for n in names if n not in external]
     if unknown:
         raise SystemExit(f"不是外部 skill：{', '.join(unknown)}")
     lock = load_json(LOCK, {})
-    problems = []
+    plan = {}
     for name in names:
-        repo, path = external[name]["repo"], external[name]["path"]
-        cache = fetch(repo)
-        latest = git(cache, "rev-parse", "origin/HEAD")
-        locked = lock.get(name)
+        source = external[name]
+        head = git(fetch(source["repo"]), "rev-parse", "origin/HEAD")
+        plan[name] = (source, lock.get(name), head)
+    token = preview_id(plan)
+    if args.apply is not None and args.apply != token:
+        raise SystemExit("预览编号与当前清单、锁定版本或上游提交不符，请重新预览并确认。")
+    problems = []
+    for name, (source, locked, latest) in plan.items():
+        path = source["path"]
+        cache = fetch(source["repo"])
         dest = SKILLS / name
-        if not locked:
-            with tempfile.TemporaryDirectory() as tmp:
-                fresh = materialize(cache, latest, path, Path(tmp) / name)
-                conflict = dest.exists() and snapshot(dest) != snapshot(fresh)
-            print(f"== {name}：尚未引入，上游最新 {latest[:12]}" + ("（本地已有目录且与上游不同）" if conflict else ""))
-            if not args.apply:
-                continue
-            if conflict:
-                problems.append(f"{name} 本地已有目录且与上游不同，未引入；先处理 skills/{name}/ 再重试")
-                continue
-            vendor(cache, latest, path, dest)
-            lock[name] = latest
-            save_json(LOCK, lock)
-            print(f"已引入 {name} @ {latest[:12]}")
-            continue
         with tempfile.TemporaryDirectory() as tmp:
-            pristine = materialize(cache, locked, path, Path(tmp) / name)
-            modified = not dest.exists() or snapshot(dest) != snapshot(pristine)
-        status = "本地有修改" if modified else "本地未改动"
-        if locked == latest:
-            print(f"== {name}：已是最新 {latest[:12]}（{status}）")
-            continue
-        print(f"== {name}：{locked[:12]} -> {latest[:12]}（{status}）")
-        print(git(cache, "diff", locked, latest, "--", path) or "（上游有新提交，但该 skill 目录没有变化）")
-        if not args.apply:
-            continue
-        if modified:
-            problems.append(f"{name} 本地有修改，未采纳；请按 tiga-skills 的合并流程处理")
-            continue
-        vendor(cache, latest, path, dest)
-        lock[name] = latest
+            base = Path(tmp) / "base"
+            if locked:
+                materialize(cache, locked, path, base)
+                modified = not dest.exists() or snapshot(dest) != snapshot(base)
+                status = "本地有修改" if modified else "本地未改动"
+                if locked == latest:
+                    print(f"== {name}：已是最新 {latest[:12]}（{status}）")
+                    continue
+                print(f"== {name}：{locked[:12]} -> {latest[:12]}（{status}）")
+            else:
+                base.mkdir()
+            fresh = materialize(cache, latest, path, Path(tmp) / "new")
+            if not locked:
+                modified = dest.exists() and snapshot(dest) != snapshot(fresh)
+                status = "（本地已有目录且与上游不同）" if modified else ""
+                print(f"== {name}：尚未引入，上游最新 {latest[:12]}{status}")
+            if not args.apply:
+                preview_diff(tmp)
+                continue
+            if modified:
+                reason = "本地有修改，请按三方合并流程处理" if locked else "本地已有目录且与上游不同"
+                problems.append(f"{name} {reason}，未采纳")
+                continue
+            if dest.exists():
+                shutil.rmtree(dest)
+            shutil.copytree(fresh, dest, symlinks=True)
         # 每采纳一个就写入，后面的 skill 失败时副本与锁定 commit 仍然一致
+        lock[name] = latest
         save_json(LOCK, lock)
         print(f"已采纳 {name} @ {latest[:12]}")
+    if not args.apply and any(base != head for _, base, head in plan.values()):
+        print("确认后运行：")
+        print(f"uv run skills/tiga-skills/scripts/skills.py update {' '.join(names)} --apply {token}")
     report(problems)
 
 
@@ -405,11 +563,21 @@ def main():
         ),
     )
     sub.add_parser("check", help="只读检查清单、skill 目录、链接与 README")
+    sub.add_parser("doctor", help="只读诊断本地工具、调用策略和技能加载情况")
     p = sub.add_parser("update", help="预览或采纳外部 skill 的上游更新")
     p.add_argument("names", nargs="*", help="只处理这些 skill，默认全部外部 skill")
-    p.add_argument("--apply", action="store_true", help="采纳上游最新版本")
+    p.add_argument("--apply", metavar="ID", help="采纳已确认的预览编号对应的版本")
     args = parser.parse_args()
-    {"install": install, "check": check, "update": update}[args.command](args)
+    if args.command in ("check", "doctor"):
+        return {"check": check, "doctor": doctor}[args.command](args)
+    # 预览也会更新 Git 缓存。保留锁文件，进程退出时系统自动释放锁。
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    with (STATE.parent / "write.lock").open("a") as guard:
+        try:
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("其他进程正在写入本仓库，请稍后重试。")
+        {"install": install, "update": update}[args.command](args)
 
 
 if __name__ == "__main__":

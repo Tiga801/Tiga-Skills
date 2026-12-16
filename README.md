@@ -45,9 +45,17 @@ uv run skills/tiga-skills/scripts/skills.py check     # 核对清单、依赖、
 | [Codex](https://learn.chatgpt.com/docs/build-skills)、[Grok Build](https://docs.grok.com/build/features/skills-plugins-marketplaces)（`grok`）、[Antigravity](https://antigravity.google/docs/skills/)（`agy`） | `~/.agents/skills/<name>` | `<路径>/.agents/skills/<name>` |
 | [Claude Code](https://code.claude.com/docs/en/skills) | `~/.claude/skills/<name>` | `<路径>/.claude/skills` 缺失时，创建指向 `../.agents/skills` 的链接 |
 
-`check` 只核对仓库和本地链接。若项目 skill 未出现，还要检查工具的项目授权。例如，在项目根目录运行 `grok inspect --json`，查看 `projectTrusted` 和 `skills`。Grok Build 会跳过未受信任项目的 skill。
+`install` 只修复指向本仓库的链接。其他来源的链接即使已失效也会保留并报错。
 
 **桌面应用**的账户技能库单独管理。[Grok Bot](https://docs.grok.com/grok-bot/skills-routines-and-automations) 可在对话中保存 skill，并为指定 Bot 启用。[Gemini 桌面版](https://support.google.com/gemini/answer/17094296) 可上传 `SKILL.md`、技能目录或 ZIP。运行 `install` 不会上传或更新账户中的副本。使用依赖本地脚本、文件路径或其他 skill 的工作流前，先确认运行环境支持这些依赖。
+
+## 排查技能加载问题
+
+在仓库根目录运行 `uv run skills/tiga-skills/scripts/skills.py doctor`。它会执行 `check` 的静态检查，核对 Python、uv、Git、各工具版本和手动调用策略，并检查常见目录中的同名冲突。
+
+- Codex 使用本地 `skills/list`，Grok Build 使用 `grok inspect --json`，逐个核对本仓库和清单中各项目的技能来源。Grok Build 对未受信任的项目跳过项目级检查，并列出受影响的 skill。
+- Claude Code、Antigravity CLI 和桌面账户技能库的实际加载情况需在客户端查看。未安装、权限不足或接口不可用时会标明「未验证」。
+- 已确认的问题会使命令以非零状态退出。未验证项和跳过项单独提示。诊断不改变链接或项目授权，也不发起模型对话。
 
 ## 手动调用
 
@@ -57,7 +65,13 @@ uv run skills/tiga-skills/scripts/skills.py check     # 核对清单、依赖、
 
 ## 外部 skill
 
-外部 skill 以副本形式提交在 `skills/<name>/`，保留上游许可证，锁定的 commit 记录在 `skills.lock.json`。`update` 预览上游变化，确认后用 `update --apply` 采纳；本地改过的副本需要三方合并，流程见 `skills/tiga-skills/SKILL.md`。
+外部 skill 以副本形式提交在 `skills/<name>/`，保留上游许可证，锁定的 commit 记录在 `skills.lock.json`。本地改过的副本需要三方合并，流程见 `skills/tiga-skills/SKILL.md`。
+
+1. 运行 `uv run skills/tiga-skills/scripts/skills.py update` 预览全部更新，也可以在命令末尾列出要更新的名称。
+2. 确认差异后，运行预览末尾带 `--apply ID` 的完整命令。编号绑定本批名称、来源、锁定版本和目标提交。若其中一项变化，或只想采纳一部分，按新的范围重新预览并确认。
+3. 运行 `install` 刷新列表，再运行 `check`。
+
+`install` 和 `update`（含预览）共用 `.tiga/write.lock`。有其他进程正在写入时，等它退出再重试。系统自动释放锁，无需删除文件。
 
 ## 测试
 

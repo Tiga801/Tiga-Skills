@@ -1,6 +1,6 @@
 ---
 name: tiga-skills
-description: Manage the Tiga-Skills library at ~/Projects/Tiga/Skills. Use when adding, removing, installing (user-level or into a project), checking, updating, or discovering skills.
+description: Manage the Tiga-Skills library at ~/Projects/Tiga/Skills. Use when adding, removing, installing, checking, updating, or discovering skills, or diagnosing missing skills across local agents.
 ---
 
 # Tiga-Skills 管理
@@ -16,8 +16,9 @@ description: Manage the Tiga-Skills library at ~/Projects/Tiga/Skills. Use when 
 ```bash
 uv run skills/tiga-skills/scripts/skills.py install           # 按清单创建、修复、清理链接，刷新 README skill 列表
 uv run skills/tiga-skills/scripts/skills.py check             # 只读检查，有问题时退出码为 1
+uv run skills/tiga-skills/scripts/skills.py doctor            # 诊断本机各工具的技能加载情况
 uv run skills/tiga-skills/scripts/skills.py update [name...]  # 预览外部 skill 的上游变化
-uv run skills/tiga-skills/scripts/skills.py update [name...] --apply
+uv run skills/tiga-skills/scripts/skills.py update [name...] --apply ID
 ```
 
 本地安装有两个范围。
@@ -27,7 +28,9 @@ uv run skills/tiga-skills/scripts/skills.py update [name...] --apply
 
 只通过管理脚本维护链接。遇到其他来源的同名文件、目录或链接时保留原件，先说明冲突。Grok Bot 和 Gemini 桌面版的账户技能库由应用单独管理。
 
-每个流程结束前运行 `check`，如实报告结果。它检查本地清单、文件和链接。判断某个 Agent 是否已加载 skill 时，还需查看该工具的技能列表和项目授权。
+排查 skill 未加载时运行 `doctor`。分别汇报已核实、未验证和因项目未受信任而跳过的项目。不要替用户修改信任设置。
+
+写入命令共用仓库锁，遇到占用时等其他进程结束后重试，保留锁文件。每个流程结束前运行 `check`，如实报告结果。
 
 ## 新增自写 skill
 
@@ -41,7 +44,7 @@ uv run skills/tiga-skills/scripts/skills.py update [name...] --apply
 
 1. 找到上游仓库与 skill 目录，阅读它的 `SKILL.md` 与仓库许可证。确认它自包含：不引用目录之外的文件；若它调用其他 skill（例如 "Call the Skill tool with ..."），把依赖一并引入、写进该条目的 `requires`，并告诉用户。
 2. 在 `skills.toml` 添加条目：`upstream = { repo = "<git URL>", path = "<仓库内目录>" }`。
-3. 运行 `update <name>` 预览，再运行 `update <name> --apply` 引入。目录内没有许可证时，脚本会复制仓库根目录的许可证。`skills/<name>/` 已存在且与上游不同时脚本拒绝引入，向用户说明，由用户决定如何处理该目录。
+3. 运行 `update <name>` 预览，向用户说明变化，确认后按输出的 `update <name> --apply ID` 命令引入。目录内没有许可证时，脚本会复制仓库根目录的许可证。`skills/<name>/` 已存在且与上游不同时脚本拒绝引入，向用户说明，由用户决定如何处理该目录。
 4. 运行 `install`、`check`。
 
 ## 安装到项目
@@ -56,15 +59,15 @@ uv run skills/tiga-skills/scripts/skills.py update [name...] --apply
 
 1. 运行 `update`（不带 `--apply`），阅读每个 skill 的 diff。
 2. 逐个向用户概括：行为有何变化；是否新增脚本、外部命令、网络访问或权限要求；是否新增对其他 skill 的依赖；给出是否采纳的建议。
-3. 用户同意后运行 `update <name> --apply`；新增或去掉了对其他 skill 的依赖时同步修改 `requires`。再运行 `install`（刷新 README 中的 commit）与 `check`。
+3. 用户同意后，运行预览末尾带 `--apply ID` 的完整命令。仅采纳部分 skill 时按选定范围重新预览，核对已确认的提交和差异。内容有变或编号失效时重新向用户确认。新增或去掉了对其他 skill 的依赖时同步修改 `requires`。再运行 `install`（刷新 README 中的 commit）与 `check`。
 
 本地改过的外部 skill 会被 `--apply` 拒绝，此时做三方合并。上游缓存位于 `.tiga/cache/` 下以仓库 URL 命名的目录：
 
 - 基线：`git -C <缓存目录> show <锁定 commit>:<path>/<文件>`
-- 上游：`git -C <缓存目录> show origin/HEAD:<path>/<文件>`
+- 上游：`git -C <缓存目录> show <已确认的目标 commit>:<path>/<文件>`
 - 本地：`skills/<name>/` 中的当前文件
 
-把上游变化合入本地文件并保留本地修改，然后把 `skills.lock.json` 中该项改为 `git -C <缓存目录> rev-parse origin/HEAD` 的结果，最后运行 `update <name>` 确认显示「已是最新」。
+把上游变化合入本地文件并保留本地修改，然后把 `skills.lock.json` 中该项改为 `git -C <缓存目录> rev-parse <已确认的目标 commit>` 的结果。最后运行 `update <name>` 复核，另有新提交时单独审查。
 
 ## 发现新 skill
 

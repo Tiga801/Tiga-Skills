@@ -20,7 +20,8 @@
 ```bash
 uv run skills/tiga-skills/scripts/skills.py install
 uv run skills/tiga-skills/scripts/skills.py check
-uv run skills/tiga-skills/scripts/skills.py update [name...] [--apply]
+uv run skills/tiga-skills/scripts/skills.py doctor
+uv run skills/tiga-skills/scripts/skills.py update [name...] [--apply ID]
 uv run python -m unittest discover -s tests -v
 ```
 
@@ -31,7 +32,7 @@ uv run python -m unittest discover -s tests -v
 **始终：**
 
 - 增删 skill 或改变安装位置时，先改 `skills.toml`，再运行 `install`；结束前运行 `check`。
-- 外部 skill 的更新先预览 diff、向用户说明变化，确认后再 `--apply`。
+- 外部 skill 的更新先预览 diff、向用户说明变化，确认后再用该次预览输出的 `--apply ID` 命令。编号失效时重新预览并确认。
 - 修改 `skills.py` 时先补端到端测试，再改实现，并跑完整测试。
 
 **先询问：**

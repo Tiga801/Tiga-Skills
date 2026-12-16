@@ -10,7 +10,7 @@
 4. 从清单移除 skill 或整个项目后，旧链接残留
 5. 项目级链接不是相对路径，或缺少 .claude/skills 桥接链接
 6. 目标位置已有真实目录或别人的有效链接时被覆盖
-7. 失效的旧链接没有被修复
+7. 漏修本仓库的失效链接，或误改其他来源的失效链接
 8. check 漏报缺失链接、frontmatter 错误、未登记目录、README 过期、越界引用
 9. 首次引入外部 skill 时没有锁定 commit 或丢失上游 LICENSE
 10. 预览更新时修改了文件；采纳更新后锁定 commit 未前进
@@ -21,12 +21,17 @@
 15. 清单字段拼错或缺少必填字段时被静默忽略，或抛出 traceback
 16. 首次引入时覆盖了 skills/<name>/ 中已有且与上游不同的内容
 17. 安装帮助没列出本地安装目录，或查看帮助时写入了链接
+18. 并发写入，或采纳未预览的版本
+19. doctor 混淆实际加载与静态检查，漏报同名冲突、调用策略不一致或项目未受信任
 """
 
+import fcntl
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -77,10 +82,10 @@ class SkillsE2E(unittest.TestCase):
     def manifest(self, text):
         (self.repo / "skills.toml").write_text(textwrap.dedent(text), encoding="utf-8")
 
-    def cli(self, *args, ok=True):
+    def cli(self, *args, ok=True, env=None):
         result = subprocess.run(
-            ["python3", str(self.repo / "skills" / "tiga-skills" / "scripts" / "skills.py"), *args],
-            env={**os.environ, "HOME": str(self.home)}, capture_output=True, text=True,
+            [sys.executable, str(self.repo / "skills" / "tiga-skills" / "scripts" / "skills.py"), *args],
+            env={**os.environ, "HOME": str(self.home), **(env or {})}, timeout=30, capture_output=True, text=True,
         )
         output = result.stdout + result.stderr
         if ok:
@@ -245,10 +250,20 @@ class SkillsE2E(unittest.TestCase):
         # 清单有误时 install 不做任何改动
         self.assertFalse(os.path.lexists(self.home / ".claude"))
 
+    def test_install_preserves_foreign_broken_link_even_if_previously_managed(self):
+        self.basic_manifest()
+        self.cli("install")
+        link = self.home / ".agents/skills/alpha"
+        link.unlink()
+        target = self.tmp / "old-location" / "alpha"
+        link.symlink_to(target)
+        self.assertIn("未改动", self.cli("install", ok=False))
+        self.assertEqual(os.readlink(link), str(target))
+
     def test_install_repairs_broken_link(self):
         claude = self.home / ".claude" / "skills"
         claude.mkdir(parents=True)
-        (claude / "alpha").symlink_to(self.tmp / "old-location" / "alpha")
+        (claude / "alpha").symlink_to(self.repo.resolve() / "skills" / "old-alpha")
         self.basic_manifest()
         self.cli("install")
         self.assertEqual((claude / "alpha").resolve(), (self.repo / "skills" / "alpha").resolve())
@@ -314,7 +329,140 @@ class SkillsE2E(unittest.TestCase):
         self.cli("install")
         self.assertIn("全部正常", self.cli("check"))
 
+    def test_write_lock_guards_install_and_update(self):
+        self.basic_manifest()
+        state = self.repo / ".tiga"
+        state.mkdir()
+        with (state / "write.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            for command in ("install", "update"):
+                self.assertIn("正在写入", self.cli(command, ok=False))
+            self.assertFalse((self.home / ".agents").exists())
+        self.cli("install")
+
+    # ---------- doctor ----------
+
+    def fake_tool(self, name, code):
+        tool = self.tmp / "bin" / name
+        tool.parent.mkdir(exist_ok=True)
+        tool.write_text(f"#!{sys.executable}\n" + textwrap.dedent(code), encoding="utf-8")
+        tool.chmod(0o755)
+
+    def doctor(self, ok=True):
+        return self.cli("doctor", ok=ok, env={"PATH": str(self.tmp / "bin")})
+
+    def test_doctor_marks_unknowns_and_does_not_write(self):
+        self.basic_manifest()
+        self.cli("install")
+        self.fake_tool("grok", 'print("bad response")')
+        self.fake_tool("claude", 'print("2.0.1")')
+        before = {f: f.stat().st_mtime_ns for f in self.repo.rglob("*")}
+        out = self.doctor()
+        for value in ("Codex", "未安装", "未验证", "2.0.1", "uv", "Git", "Python", "Grok Build"):
+            self.assertIn(value, out)
+        self.assertEqual(before, {f: f.stat().st_mtime_ns for f in self.repo.rglob("*")})
+
+    def test_doctor_reports_policy_drift_and_shadowing(self):
+        self.basic_manifest()
+        self.cli("install")
+        md = self.repo / "skills/alpha/SKILL.md"
+        md.write_text(md.read_text().replace("name: alpha", "name: alpha\ndisable-model-invocation: true"))
+        write_skill(self.home / ".gemini/config/skills/alpha", "alpha")
+        out = self.doctor(ok=False)
+        self.assertIn("调用策略", out)
+        self.assertIn("同名", out)
+        self.assertIn("alpha", out)
+        (md.parent / "agents").mkdir()
+        (md.parent / "agents/openai.yaml").write_text("policy:\n  allow_implicit_invocation: false\n")
+        self.assertNotIn("调用策略不一致", self.doctor(ok=False))
+
+    def test_doctor_distinguishes_untrusted_project_from_missing_user_skill(self):
+        self.basic_manifest(alpha_targets='["project:~/Projects/demo"]')
+        self.cli("install")
+        self.fake_tool("grok", """
+            import sys, json
+            from pathlib import Path
+            if "--version" in sys.argv:
+                print("grok 1.0")
+            else:
+                print(json.dumps({"projectTrusted": False, "skills": [
+                    {"name":"tiga-skills","source":{"path":str(Path.home()/".agents/skills/tiga-skills/SKILL.md")}}
+                ], "private": "不要输出其他字段"}))
+        """)
+        out = self.doctor()
+        self.assertIn("未受信任", out)
+        self.assertIn("alpha", out)
+        self.assertIn("1/1", out)
+        self.assertNotIn("不要输出其他字段", out)
+        self.fake_tool("grok", """print('{"projectTrusted":true,"skills":[]}')""")
+        self.assertIn("未发现", self.doctor(ok=False))
+
+    def test_doctor_codex_verifies_paths_duplicates_and_disabled(self):
+        self.basic_manifest()
+        self.cli("install")
+        self.fake_tool("codex", """
+            import sys, json
+            from pathlib import Path
+            if "--version" in sys.argv:
+                print("codex-cli 1.0")
+                sys.exit()
+            for line in sys.stdin:
+                req = json.loads(line)
+                if "id" not in req:
+                    continue
+                result = {}
+                if req["method"] == "skills/list":
+                    skills = [{"name": n, "enabled": n != "alpha",
+                               "path": str(Path.home()/".agents/skills"/n/"SKILL.md")}
+                              for n in ("tiga-skills", "alpha")]
+                    skills.append({"name":"tiga-skills","path":"/other/SKILL.md","enabled":True})
+                    result = {"data":[{"cwd":cwd,"skills":skills,"errors":[]} for cwd in req["params"]["cwds"]]}
+                print(json.dumps({"id":req["id"],"result":result}),flush=True)
+        """)
+        out = self.doctor(ok=False)
+        for value in ("Codex", "重复", "tiga-skills", "停用", "alpha"):
+            self.assertIn(value, out)
+
     # ---------- update ----------
+
+    def preview_id(self, preview):
+        return re.findall(r"--apply ([a-f0-9]{16})", preview)[-1]
+
+    def preview_and_apply(self, preview=None, ok=True):
+        token = self.preview_id(preview or self.cli("update", "beta"))
+        return self.cli("update", "beta", "--apply", token, ok=ok)
+
+    def test_update_preview_includes_scripts_and_copied_license(self):
+        up = self.make_upstream()
+        (up / "skills/beta/helper.py").write_text("print(42)\n")
+        git(up, "add", ".")
+        git(up, "commit", "-m", "helper")
+        self.beta_manifest(up)
+        preview = self.cli("update", "beta")
+        self.assertIn("+print(42)", preview)
+        self.assertIn("+MIT License", preview)
+        self.preview_and_apply(preview)
+        (up / "LICENSE").write_text("new-license\n")
+        git(up, "commit", "-am", "license")
+        self.assertIn("+new-license", self.cli("update", "beta"))
+
+    def test_update_requires_matching_preview_even_after_another_preview(self):
+        up = self.make_upstream()
+        self.beta_manifest(up)
+        self.cli("update", "beta", "--apply", ok=False)
+        self.assertFalse((self.repo / "skills/beta").exists())
+        self.preview_and_apply()
+        base = (self.repo / "skills.lock.json").read_bytes()
+        self.upstream_commit(up, "第二版")
+        old = self.preview_id(self.cli("update", "beta"))
+        self.upstream_commit(up, "第三版")
+        new = self.preview_id(self.cli("update", "beta"))
+        self.assertNotEqual(old, new)
+        self.assertIn("重新预览", self.cli("update", "beta", "--apply", old, ok=False))
+        self.assertEqual(base, (self.repo / "skills.lock.json").read_bytes())
+        self.assertIn("第一版", (self.repo / "skills/beta/SKILL.md").read_text())
+        self.cli("update", "beta", "--apply", new)
+        self.assertIn("第三版", (self.repo / "skills/beta/SKILL.md").read_text())
 
     def test_update_vendors_new_upstream_skill(self):
         up = self.make_upstream()
@@ -322,7 +470,7 @@ class SkillsE2E(unittest.TestCase):
         preview = self.cli("update", "beta")
         self.assertIn("尚未引入", preview)
         self.assertFalse((self.repo / "skills" / "beta").exists())
-        self.cli("update", "beta", "--apply")
+        self.preview_and_apply(preview)
         beta = self.repo / "skills" / "beta"
         self.assertIn("第一版", (beta / "SKILL.md").read_text(encoding="utf-8"))
         self.assertEqual((beta / "LICENSE").read_text(encoding="utf-8"), "MIT License\n")
@@ -334,13 +482,13 @@ class SkillsE2E(unittest.TestCase):
     def test_update_applies_upstream_change_when_unmodified(self):
         up = self.make_upstream()
         self.beta_manifest(up)
-        self.cli("update", "beta", "--apply")
+        self.preview_and_apply()
         self.upstream_commit(up, "第二版")
         preview = self.cli("update", "beta")
         self.assertIn("+第二版", preview)
         skill_md = self.repo / "skills" / "beta" / "SKILL.md"
         self.assertIn("第一版", skill_md.read_text(encoding="utf-8"))
-        self.cli("update", "beta", "--apply")
+        self.preview_and_apply(preview)
         self.assertIn("第二版", skill_md.read_text(encoding="utf-8"))
         lock = json.loads((self.repo / "skills.lock.json").read_text(encoding="utf-8"))
         self.assertEqual(lock["beta"], self.head(up))
@@ -349,12 +497,13 @@ class SkillsE2E(unittest.TestCase):
     def test_update_refuses_when_locally_modified(self):
         up = self.make_upstream()
         self.beta_manifest(up)
-        self.cli("update", "beta", "--apply")
+        self.preview_and_apply()
         locked = json.loads((self.repo / "skills.lock.json").read_text(encoding="utf-8"))["beta"]
         write_skill(self.repo / "skills" / "beta", "beta", body="本地改过")
         self.upstream_commit(up, "第二版")
-        self.assertIn("本地有修改", self.cli("update", "beta"))
-        self.cli("update", "beta", "--apply", ok=False)
+        preview = self.cli("update", "beta")
+        self.assertIn("本地有修改", preview)
+        self.assertIn("本地有修改", self.preview_and_apply(preview, ok=False))
         skill_md = self.repo / "skills" / "beta" / "SKILL.md"
         self.assertIn("本地改过", skill_md.read_text(encoding="utf-8"))
         lock = json.loads((self.repo / "skills.lock.json").read_text(encoding="utf-8"))
@@ -365,18 +514,19 @@ class SkillsE2E(unittest.TestCase):
         self.beta_manifest(up)
         beta = self.repo / "skills" / "beta"
         write_skill(beta, "beta", body="本地自写")
-        self.assertIn("本地已有目录且与上游不同", self.cli("update", "beta"))
-        self.cli("update", "beta", "--apply", ok=False)
+        preview = self.cli("update", "beta")
+        self.assertIn("本地已有目录且与上游不同", preview)
+        self.assertIn("本地已有目录", self.preview_and_apply(preview, ok=False))
         self.assertIn("本地自写", (beta / "SKILL.md").read_text(encoding="utf-8"))
         self.assertFalse((self.repo / "skills.lock.json").exists())
 
     def test_update_records_lock_when_existing_dir_matches_upstream(self):
         up = self.make_upstream()
         self.beta_manifest(up)
-        self.cli("update", "beta", "--apply")
+        self.preview_and_apply()
         # 锁定项丢失，但本地副本与上游最新版一致：只补记锁定 commit
         (self.repo / "skills.lock.json").unlink()
-        self.cli("update", "beta", "--apply")
+        self.preview_and_apply()
         lock = json.loads((self.repo / "skills.lock.json").read_text(encoding="utf-8"))
         self.assertEqual(lock["beta"], self.head(up))
         self.assertIn("本地未改动", self.cli("update", "beta"))
@@ -384,11 +534,16 @@ class SkillsE2E(unittest.TestCase):
     def test_update_keeps_lock_in_sync_when_later_skill_fails(self):
         up = self.make_upstream()
         self.beta_manifest(up)
-        # gamma 排在 beta 之后，上游没有它的目录，采纳时必然失败
+        # 批量预览后，gamma 在本地出现冲突，不能影响前面已引入的 beta
+        write_skill(up / "skills/gamma", "gamma")
+        git(up, "add", ".")
+        git(up, "commit", "-m", "gamma")
         with (self.repo / "skills.toml").open("a", encoding="utf-8") as f:
             f.write(f'\n[skills.gamma]\nzh = "伽马"\ntargets = ["user"]\n'
                     f'upstream = {{ repo = "file://{up}", path = "skills/gamma" }}\n')
-        self.cli("update", "--apply", ok=False)
+        token = self.preview_id(self.cli("update"))
+        write_skill(self.repo / "skills/gamma", "gamma", body="冲突")
+        self.assertIn("gamma 本地已有目录", self.cli("update", "--apply", token, ok=False))
         self.assertIn("第一版", (self.repo / "skills" / "beta" / "SKILL.md").read_text(encoding="utf-8"))
         lock = json.loads((self.repo / "skills.lock.json").read_text(encoding="utf-8"))
         self.assertEqual(lock["beta"], self.head(up))
