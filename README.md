@@ -24,6 +24,7 @@ uv run skills/tiga-skills/scripts/skills.py check     # 核对清单、依赖、
 <!-- BEGIN SKILL LIST -->
 | 名称 | 来源 | 安装位置 | 描述 |
 | --- | --- | --- | --- |
+| apple-productivity | 自写 | 用户级 | 通过 Mac 本机 EventKit 查询和管理 Apple 日历与提醒事项，支持日程改期、设置通知和标记待办完成。 |
 | book-full-digest | 自写 | 用户级 | 把非虚构电子书（epub 或文本型 pdf）逐章提炼成 Obsidian 全书笔记。支持分组并行或顺序提炼，脚本抽取原文、逐字校验金句并检查格式。仅手动调用。 |
 | core-digest | 自写 | 用户级 | 从非虚构电子书（epub 或文本型 pdf）或 Markdown 文档中提炼 5–12 个核心观点及示例，写成 5000 字以内的 Markdown。长文支持分组并行或顺序提炼，脚本逐字校验金句并检查格式。依赖 book-full-digest，仅手动调用。 |
 | defuddle | `obsidianmd/obsidian-skills` @ `43d0e1f` | 用户级 | 用 Defuddle CLI 提取网页正文，去除导航和广告，输出 Markdown；需另装 defuddle 命令。 |

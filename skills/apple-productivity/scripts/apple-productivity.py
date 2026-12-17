@@ -1,0 +1,159 @@
+"""构建并运行本机 EventKit 助手。请求和结果通过仅本用户可读的临时文件传递。"""
+import argparse
+import hashlib
+import json
+import os
+import platform
+import plistlib
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+SOURCE = Path(__file__).resolve().with_name("eventkit.swift")
+ROOT = Path.home() / "Library/Application Support/Tiga/apple-productivity"
+INFO = {
+    "CFBundleIdentifier": "local.tiga.apple-productivity",
+    "CFBundleName": "Apple Productivity",
+    "CFBundleDisplayName": "Apple Productivity",
+    "CFBundleExecutable": "apple-productivity",
+    "CFBundlePackageType": "APPL",
+    "CFBundleVersion": "1",
+    "LSMinimumSystemVersion": "14.0",
+    "LSUIElement": True,
+    "NSCalendarsFullAccessUsageDescription": "按你的指令在本机查询、创建、修改和删除日历日程。",
+    "NSRemindersFullAccessUsageDescription": "按你的指令在本机管理提醒事项、到期时间、优先级和完成状态。",
+}
+
+
+def build():
+    info = plistlib.dumps(INFO)
+    digest = hashlib.sha256(info + SOURCE.read_bytes() + platform.machine().encode()).hexdigest()[:16]
+    ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    app = ROOT / digest / "apple-productivity.app"
+    if not app.exists():
+        with tempfile.TemporaryDirectory(dir=ROOT) as work:
+            stage = Path(work) / "apple-productivity.app"
+            binary = stage / "Contents/MacOS/apple-productivity"
+            binary.parent.mkdir(parents=True)
+            (stage / "Contents/Info.plist").write_bytes(info)
+            subprocess.run(["/usr/bin/xcrun", "swiftc", "-target", platform.machine()+"-apple-macosx14.0",
+                            "-swift-version", "5", str(SOURCE), "-o", str(binary)], check=True)
+            subprocess.run(["/usr/bin/codesign", "--sign", "-", "--force", str(stage)], check=True)
+            app.parent.mkdir(mode=0o700, exist_ok=True)
+            try:
+                stage.rename(app)
+            except OSError:
+                if not app.is_dir():
+                    raise
+    subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(app)], check=True)
+    return app
+
+
+def normalized(value):
+    if not isinstance(value, str):
+        raise ValueError("日期须为字符串")
+    if len(value) == 10:
+        return date.fromisoformat(value).isoformat()
+    instant = datetime.fromisoformat(value)
+    if instant.tzinfo is None or instant.microsecond or instant.second:
+        raise ValueError("定时请使用带时区、精确到分钟的 ISO 8601 时间")
+    return instant.astimezone().isoformat()
+
+
+def validate(kind, action, data):
+    if not isinstance(data, dict):
+        raise ValueError("参数须为 JSON 对象")
+    event = kind == "event"
+    fields = {"title", "notes", "alarm"} | ({"start", "end", "location"} if event else {"due", "priority", "completed"})
+    allowed = {
+        "status": set(), "authorize": set(), "calendars": set(),
+        "list": {"from", "to", "query", "limit", "calendar"} | (set() if event else {"state"}),
+        "get": {"id"}, "create": fields | {"calendar"},
+        "update": fields | {"id", "expect"}, "delete": {"id", "expect"},
+    }[action]
+    if data.keys() - allowed:
+        raise ValueError("存在不支持的参数，请检查操作和字段")
+    required = {"get": {"id"}, "delete": {"id", "expect"}, "update": {"id", "expect"},
+                "create": {"title", "calendar"} | ({"start", "end"} if event else set())}.get(action, set())
+    if not required <= data.keys() or (action == "update" and not fields.intersection(data)):
+        raise ValueError("缺少必要参数或修改字段")
+    for key in data.keys() & {"title", "notes", "location", "query", "id", "expect", "calendar"}:
+        if not isinstance(data[key], str) or (key not in {"notes", "location"} and not data[key].strip()):
+            raise ValueError(f"{key} 需要有效文本")
+    for key, low, high in (("alarm", 0, 525600), ("limit", 1, 300), ("priority", 0, 9)):
+        if key in data and not (key == "alarm" and data[key] is None):
+            if type(data[key]) is not int or not low <= data[key] <= high:
+                raise ValueError(f"{key} 需要 {low} 到 {high} 的整数")
+    if "completed" in data and type(data["completed"]) is not bool:
+        raise ValueError("completed 需要布尔值")
+    if "due" in data and data["due"] is not None:
+        data["due"] = normalized(data["due"])
+    if not event and data.get("alarm") is not None and ("due" in data or action == "create"):
+        if not data.get("due") or len(data["due"]) == 10:
+            raise ValueError("定时通知需要包含时刻的 due")
+    if "start" in data or "end" in data:
+        if not {"start", "end"} <= data.keys():
+            raise ValueError("同时提供 start 和 end")
+        start, end = (normalized(data[k]) for k in ("start", "end"))
+        if (len(start) == 10) != (len(end) == 10) or datetime.fromisoformat(start) >= datetime.fromisoformat(end):
+            raise ValueError("起止格式应相同，结束应晚于开始")
+        data.update(start=start, end=end)
+    if action == "list":
+        if data.get("state", "open") not in {"open", "done", "all"}:
+            raise ValueError("state 应为 open、done 或 all")
+        if "from" in data or "to" in data or event:
+            if not {"from", "to"} <= data.keys():
+                raise ValueError("请提供 from 和 to 日期")
+            first, last = (date.fromisoformat(data[k]) for k in ("from", "to"))
+            if not timedelta(0) < last - first <= timedelta(days=366):
+                raise ValueError("日期范围应为 1 至 366 天，右端不含")
+            data.update({"from": str(first), "to": str(last)})
+    return {"kind": kind, "action": action, **data}
+
+
+def execute(request):
+    app = build()
+    with tempfile.TemporaryDirectory(prefix="apple-productivity-") as work:
+        src, dest = (Path(work) / name for name in ("input", "output"))
+        src.write_text(json.dumps(request), encoding="utf-8")
+        dest.touch()
+        # open -W 可能在短进程退出后才开始等待。只启动一次，仅读取完整响应。
+        subprocess.run(["/usr/bin/open", "-n", "-g", "--stdin", str(src),
+                        "--stdout", str(dest), str(app)], check=True, timeout=15)
+        deadline = time.monotonic() + (150 if request["action"] == "authorize" else 45)
+        while time.monotonic() < deadline:
+            raw = dest.read_bytes()
+            if raw.endswith(b"}"):
+                try:
+                    return json.loads(raw)
+                except json.JSONDecodeError:
+                    pass
+            time.sleep(0.05)
+        raise TimeoutError("助手未返回完整结果")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="通过本机 EventKit 管理日历与提醒事项")
+    parser.add_argument("kind", choices=["event", "reminder"])
+    parser.add_argument("action", choices=["status", "authorize", "calendars", "list", "get", "create", "update", "delete"])
+    parser.add_argument("data", nargs="?", default="{}", help="JSON 参数，- 表示从标准输入读取")
+    args = parser.parse_args()
+    try:
+        req = validate(args.kind, args.action, json.loads(sys.stdin.read() if args.data == "-" else args.data))
+    except (ValueError, TypeError, OverflowError):
+        reply = {"ok": False, "error": "invalid", "message": "参数或时间格式有误，请检查技能中的字段说明"}
+    else:
+        try:
+            reply = execute(req)
+        except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as exc:
+            reply = {"ok": False, "error": "launch", "message": f"{type(exc).__name__}，请先检查授权和实际结果，勿直接重试写入"}
+    print(json.dumps(reply, ensure_ascii=False))
+    return 0 if reply.get("ok") else 1
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    sys.exit(main())

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Apple Productivity"
+  short_description: "使用 Mac 本机日历和提醒事项，查询日程、安排通知并更新待办状态"
+  default_prompt: "使用 $apple-productivity 查看今天的日程和未完成的提醒事项。"

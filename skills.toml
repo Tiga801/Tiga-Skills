@@ -11,6 +11,10 @@
 zh = "管理本仓库：按清单安装用户级与项目级 skill，增删 skill，审查并采纳外部 skill 的上游更新，从关注列表发现新 skill。"
 targets = ["user"]
 
+[skills.apple-productivity]
+zh = "通过 Mac 本机 EventKit 查询和管理 Apple 日历与提醒事项，支持日程改期、设置通知和标记待办完成。"
+targets = ["user"]
+
 [skills.proofread-markdown]
 zh = "审校 Markdown 文档的中文表达：语病、误用、翻译腔、歧义、长句与术语一致性；先出对比清单，确认后再改；译文走核译；仅手动调用。"
 targets = ["user"]
