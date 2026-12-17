@@ -40,6 +40,7 @@ uv run skills/tiga-skills/scripts/skills.py check     # 核对清单、依赖、
 | retro | `mattpocock/skills` @ `0cf239c` | 用户级 | 复盘一次编码会话，从导航、自动检查、AGENTS.md 精简、工具开销等方面提出环境改进建议；依赖 writing-for-agents，仅手动调用。 |
 | tiga-skills | 自写 | 用户级 | 管理本仓库：按清单安装用户级与项目级 skill，增删 skill，审查并采纳外部 skill 的上游更新，从关注列表发现新 skill。 |
 | writing-for-agents | `mattpocock/skills` @ `0cf239c` | 用户级 | 编写供 Agent 读取的文档（skill、AGENTS.md、CLAUDE.md）的参考：上下文指针、信息层级、完成标准与精简；retro 的依赖。 |
+| writing-fragments | `mattpocock/skills` @ `0cf239c` | 项目 `~/Projects/Tiga/Writer` | 在列提纲前通过追问挖掘写作素材，把对话双方提出的经历、观点和表达逐条追加到指定的 Markdown 文件；仅手动调用。 |
 <!-- END SKILL LIST -->
 
 ## 安装位置

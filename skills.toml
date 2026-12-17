@@ -80,6 +80,11 @@ zh = "对整个仓库做一次性质量审查：bug、安全、负载、测试�
 targets = ["user"]
 upstream = { repo = "https://github.com/DietrichGebert/ponytail.git", path = "skills/ponytail-audit" }
 
+[skills.writing-fragments]
+zh = "在列提纲前通过追问挖掘写作素材，把对话双方提出的经历、观点和表达逐条追加到指定的 Markdown 文件；仅手动调用。"
+targets = ["project:~/Projects/Tiga/Writer"]
+upstream = { repo = "https://github.com/mattpocock/skills.git", path = "skills/in-progress/writing-fragments" }
+
 [skills.frontend-design]
 zh = "UI 视觉设计指南：先定配色、字体、布局并对照需求自查，避开 AI 生成页面的常见套路。"
 targets = ["project:~/Projects/Tiga/Website"]
