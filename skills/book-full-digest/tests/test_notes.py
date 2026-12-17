@@ -34,6 +34,8 @@ check 覆盖的失败方式：
 22. 笔记、电子书或 plan.md 不存在时退出码 2
 """
 
+import json
+import os
 import re
 import subprocess
 import tempfile
@@ -44,10 +46,11 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "notes.py"
 
 
-def run(*args):
+def run(*args, home=None):
     return subprocess.run(
         ["uv", "run", "--quiet", "--script", str(SCRIPT), *map(str, args)],
         capture_output=True,
+        env={**os.environ, "HOME": str(home)} if home else None,
         text=True,
     )
 
@@ -522,6 +525,77 @@ class CheckTest(unittest.TestCase):
     def test_valid_without_plan(self):
         result = self.check(VALID, plan=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_prepare_library_paths_and_resume(self):
+        root = self.dir / "Library/Mobile Documents/com~apple~CloudDocs/iCloud-Books"
+        book = root / "分类/作者" / self.book.name
+        book.parent.mkdir(parents=True)
+        book.write_bytes(self.book.read_bytes())
+        args = ("prepare", "book-full-digest", book)
+        r = run(*args, home=self.dir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        info = json.loads(r.stdout)
+        base = self.dir / "Projects/Tiga/Repos/iCloud-Books.tiga"
+        work = base / "book-full-digest" / book.stem
+        self.assertEqual(Path(info["work"]), work.resolve())
+        self.assertEqual(info["category"], "分类")
+        self.assertEqual(Path(info["library"]), root.resolve())
+        self.assertFalse((root / ".tiga").exists())
+        (work / "plan.md").write_text(PLAN)
+        self.assertEqual(run(*args, home=self.dir).returncode, 0)
+        book.write_bytes(b"other edition")
+        r = run(*args, home=self.dir)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("来源", r.stderr)
+        self.assertEqual((work / "plan.md").read_text(), PLAN)
+
+    def test_prepare_unfiled_book(self):
+        root = self.dir / "Library/Mobile Documents/com~apple~CloudDocs/iCloud-Books"
+        root.mkdir(parents=True)
+        book = root / self.book.name
+        book.touch()
+        r = run("prepare", "core-digest", book, home=self.dir)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("归类", r.stderr)
+        self.assertFalse((root / ".tiga").exists())
+
+    def test_prepare_same_stem_different_source_and_old_work(self):
+        self.note.write_text(VALID)
+        r = run("prepare", "core-digest", self.note)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        info = json.loads(r.stdout)
+        self.assertIsNone(info["library"])
+        self.assertEqual(Path(info["work"]), self.dir.resolve() / ".tiga/core-digest" / self.note.stem)
+        self.assertEqual(run("prepare", "core-digest", self.book).returncode, 2)
+        old = self.dir / ".tiga/book-full-digest" / self.book.stem
+        old.mkdir(parents=True)
+        (old / "plan.md").write_text(PLAN)
+        self.assertEqual(run("prepare", "book-full-digest", self.book).returncode, 2)
+        self.assertEqual((old / "plan.md").read_text(), PLAN)
+
+    def test_record_keeps_only_replayable_outline_and_result(self):
+        self.note.write_text(VALID)
+        record = self.dir / "记录"
+        args = ("check", self.note, self.book, "--plan", self.plan, "--record", record)
+        r = run(*args)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual({p.name for p in record.iterdir()}, {"chapters.md", "check.json"})
+        outline = record / "chapters.md"
+        self.assertNotIn("分组", outline.read_text())
+        self.assertEqual(json.loads((record / "check.json").read_text())["problems"], 0)
+        self.plan.unlink()
+        self.assertEqual(run("check", self.note, self.book, "--plan", outline).returncode, 0)
+        self.note.write_text(VALID.replace("第 1 章 火鸡", "第 1 章 改名"))
+        self.assertEqual(run("check", self.note, self.book, "--plan", outline).returncode, 1)
+
+    def test_failed_check_does_not_publish_record(self):
+        record = self.dir / "未通过"
+        self.note.write_text(VALID.replace("已完成", "待修改"))
+        r = run("check", self.note, self.book, "--plan", self.plan, "--record", record)
+        self.assertEqual(r.returncode, 1)
+        self.assertFalse(record.exists())
+        self.assertEqual(run("check", self.note, self.book, "--record", record).returncode, 2)
+        self.assertFalse(record.exists())
 
     # 12
     def test_frontmatter(self):

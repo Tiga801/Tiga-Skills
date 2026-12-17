@@ -8,8 +8,12 @@
 # ///
 """全书提炼的原文抽取与成品校验。
 
+  uv run notes.py prepare {book-full-digest,core-digest} <源文件>
   uv run notes.py extract <电子书> <输出目录>
-  uv run notes.py check <笔记.md> <电子书> [--plan <plan.md>]
+  uv run notes.py check <全书提炼.md> <电子书> [--plan <计划> [--record <存档目录>]]
+
+prepare：只针对指定的源文件定位工作区，输出 JSON。首次记录来源绝对路径和 SHA-256，
+续跑时核对两者。旧工作区缺少来源记录、来源变化或书库根目录下的文件未归类时保留现场，退出 2。
 
 extract：把 epub 或文本型 pdf 抽成纯文本，写进输出目录：
   toc.md       元数据和目录表（序号、层级、标题、文件或页码、字数、图片数）
@@ -21,14 +25,17 @@ extract：把 epub 或文本型 pdf 抽成纯文本，写进输出目录：
 
 check：按 SKILL 的格式规范校验笔记，每个问题一行，以 [类别] 开头并带行号：
   属性 标题 章节 结构 链接 金句 Mermaid $ callout 分隔线
-  两类警告不影响退出码：[表格] 原书表格的单元格在电子书正文里找不到（多半来自图片），请人工核对；
+  两类警告不影响退出码：[表格] 原书表格的单元格在电子书正文里找不到（可能是译表、重排或图片），请人工核对；
   [加粗] 同一术语多次写成「**术语**（English）」，只保留第一次。
   给了 --plan 时，正文的二、三级标题必须与 plan.md「## 章节清单」里的 `- ## 标题` / `- ### 标题` 逐项一致。
+  同时给 --record 时，仅在校验通过后保留 chapters.md 和 check.json，前者可再次传给 --plan。
   退出码：0 没有问题（可能有警告）；1 有问题；2 文件不存在或无法读取。
 """
 
 import argparse
 import datetime
+import hashlib
+import json
 import posixpath
 import re
 import shutil
@@ -490,6 +497,45 @@ def check_book_path(path):
     return path
 
 
+def sha256(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def cmd_prepare(args):
+    source = Path(args.source).resolve()
+    if not source.is_file():
+        raise Fail(f"文件不存在：{source}")
+    if args.skill != "core-digest" or source.suffix.lower() != ".md":
+        check_book_path(source)
+
+    library = (Path.home() / "Library/Mobile Documents/com~apple~CloudDocs/iCloud-Books").resolve()
+    category = None
+    if source.is_relative_to(library):
+        rel = source.relative_to(library)
+        if len(rel.parts) < 2 or rel.parts[0] == "scripts" or any(p.startswith(".") for p in rel.parts):
+            raise Fail("请先按书库 README 命名并归类，再生成提炼")
+        category = rel.parts[0]
+        base = (Path.home() / "Projects/Tiga/Repos/iCloud-Books.tiga").resolve()
+    else:
+        library = None
+        base = source.parent / ".tiga"
+    work = base / args.skill / source.stem
+    identity = json.dumps({"source": str(source), "sha256": sha256(source)}, ensure_ascii=False)
+    work.mkdir(parents=True, exist_ok=True)
+    stamp = work / "source.json"
+    if stamp.is_file():
+        if stamp.read_text(encoding="utf-8").strip() != identity:
+            raise Fail(f"来源路径或版本已变，保留原工作区，请另存旧进度后重新准备：{work}")
+    elif any(work.iterdir()):
+        raise Fail(f"已有进度缺少来源记录，无法安全续跑：{work}")
+    else:
+        with stamp.open("x", encoding="utf-8") as f:
+            f.write(identity + "\n")
+    print(json.dumps({"library": library, "category": category, "base": base, "work": work},
+                     default=str, ensure_ascii=False))
+
+
 def cmd_extract(args):
     path = check_book_path(args.book)
     out = Path(args.out)
@@ -881,7 +927,7 @@ class Checker:
                 if miss:
                     prev = content[i - 1] if i else None
                     caption = prev.inline() if prev and prev.type == "paragraph" else "（无图注）"
-                    self.warn("表格", b.line, f"{s.title} {oneline(caption)}：{len(cells)} 个单元格中 {len(miss)} 个在正文里找不到，可能来自图片，请人工核对")
+                    self.warn("表格", b.line, f"{s.title} {oneline(caption)}：{len(cells)} 个单元格中 {len(miss)} 个在正文里找不到，可能是译表、重排或图片，请人工核对")
 
     def offset_of(self, block):
         # quote_items 的行号来自 markdown-it 的 map（相对正文），换算成全文行号
@@ -971,18 +1017,36 @@ def parse_plan(path):
 
 
 def cmd_check(args):
+    if args.record and not args.plan:
+        raise Fail("--record 必须与 --plan 同用")
     note = Path(args.note)
     if not note.is_file():
         raise Fail(f"文件不存在：{note}")
     book = check_book_path(args.book)
     checker = Checker(note, book, args.plan)
     checker.run()
-    return checker.report()
+    code = checker.report()
+    if not code and args.record:
+        record = Path(args.record)
+        record.mkdir(parents=True, exist_ok=True)
+        headings = [f"- {'#' * level} {title}" for level, title in checker.plan]
+        (record / "chapters.md").write_text("## 章节清单\n\n" + "\n".join(headings) + "\n", encoding="utf-8")
+        result = {
+            "checked": datetime.date.today().isoformat(),
+            "source": book.name, "source_sha256": sha256(book), "note_sha256": sha256(note),
+            "problems": len(checker.problems),
+            "warnings": [{"type": tag, "line": line} for tag, line, _ in checker.warnings],
+        }
+        (record / "check.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return code
 
 
 def main():
     parser = argparse.ArgumentParser(description="全书提炼的原文抽取与成品校验")
     sub = parser.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("prepare", help="定位工作区并核对本次提炼的来源")
+    p.add_argument("skill", choices=("book-full-digest", "core-digest"))
+    p.add_argument("source")
     p = sub.add_parser("extract", help="把电子书抽成纯文本")
     p.add_argument("book")
     p.add_argument("out")
@@ -990,8 +1054,12 @@ def main():
     p.add_argument("note")
     p.add_argument("book")
     p.add_argument("--plan")
+    p.add_argument("--record", help="通过后保留章节清单和校验结果，须同时提供 --plan")
     args = parser.parse_args()
     try:
+        if args.cmd == "prepare":
+            cmd_prepare(args)
+            return 0
         if args.cmd == "extract":
             cmd_extract(args)
             return 0

@@ -9,6 +9,10 @@
 """核心观点成品的校验。
 
   uv run digest.py check <成品.md> <源文件>
+  uv run digest.py check-linked <全书提炼.md>
+
+check-linked：按同目录同主文件名找已有核心观点，仅复核以该全书提炼为来源的成品。
+没有成品或来源为同名电子书时跳过，不读取电子书、不改成品、不补链接。
 
 源文件是 .epub、文本型 .pdf 或 .md。电子书原文的抽取复用 book-full-digest 的 scripts/notes.py
 （与本 skill 同级的 book-full-digest 目录），抽取命令也用它：uv run <notes.py> extract <电子书> <输出目录>。
@@ -309,14 +313,39 @@ def cmd_check(args):
     return checker.report()
 
 
+def check_linked(full):
+    source = Path(full)
+    if not source.is_file() or source.suffix.lower() != ".md":
+        raise Fail(f"请指定已有的全书提炼 Markdown：{source}")
+    note = source.with_name(source.stem + "（核心观点）.md")
+    if not note.is_file():
+        print("没有同名核心观点，跳过")
+        return 0
+    checker = Checker(note, source)
+    front, _, _ = checker.split_front()
+    origin = front.get("source")
+    if origin in (f"./{source.stem}.epub", f"./{source.stem}.pdf"):
+        print("核心观点直接来源于电子书，跳过 Markdown 关联校验")
+        return 0
+    if origin != "./" + source.name:
+        print(f"[属性] {note.name} 的 source 缺失或不是同名来源，请核对")
+        return 1
+    checker.run()
+    return checker.report()
+
+
 def main():
     parser = argparse.ArgumentParser(description="核心观点成品的校验")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("check", help="校验成品")
     p.add_argument("note")
     p.add_argument("source")
+    p = sub.add_parser("check-linked", help="重查以指定全书提炼为来源的核心观点")
+    p.add_argument("full")
     args = parser.parse_args()
     try:
+        if args.cmd == "check-linked":
+            return check_linked(args.full)
         return cmd_check(args)
     except Fail as e:
         print(e, file=sys.stderr)

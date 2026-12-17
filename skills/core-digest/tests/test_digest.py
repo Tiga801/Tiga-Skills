@@ -282,6 +282,36 @@ class CheckTest(unittest.TestCase):
         # 原文是「习惯始于一个**提示**，\n它让大脑进入自动模式。」
         self.assert_ok(self.replace("> - 它让大脑进入自动模式。", "> - 习惯始于一个提示，它让大脑进入自动模式。"))
 
+    def test_linked_rechecks_quotes_after_source_rewrite(self):
+        self.note.write_text(VALID)
+        args = ("check-linked", self.source)
+        r = run(*args)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("金句", r.stdout)
+        self.source.write_text(SOURCE.replace("自动模式", "另一个版本"))
+        r = run(*args)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("[金句]", r.stdout)
+        self.assertEqual(self.note.read_text(), VALID)
+
+    def test_linked_skips_absent_or_independent_core(self):
+        args = ("check-linked", self.source)
+        self.assertEqual(run(*args).returncode, 0)
+        self.assertFalse(self.note.exists())
+        for ext in ("epub", "pdf"):
+            with self.subTest(ext=ext):
+                self.note.write_text(VALID.replace("习惯的力量.md", f"习惯的力量.{ext}"))
+                r = run(*args)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("跳过", r.stdout)
+
+    def test_linked_rejects_missing_or_wrong_source(self):
+        for note in ("# 无属性", VALID.replace("习惯的力量.md", "另一篇.md")):
+            self.note.write_text(note)
+            r = run("check-linked", self.source)
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertIn("[属性]", r.stdout)
+
     # 8
     def test_links(self):
         self.assert_problem(self.replace("依据全文。", "依据全文，见 [[#不存在的标题]]。"), "链接", "不存在的标题")
