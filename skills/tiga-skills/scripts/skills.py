@@ -3,7 +3,7 @@
 
 以仓库根目录的 skills.toml 为唯一权威来源：
   install                    按清单创建、修复、清理链接，并刷新 README skill 列表
-  check                      只读检查清单、skill 目录、链接与 README，有问题时退出码为 1
+  check                      只读检查清单、skill 目录、调用策略、链接与 README，有问题时退出码为 1
   doctor                     检查本地运行环境、调用策略和各 Agent 实际发现的 skill
   export name...             按需导出桌面应用使用的本地文件
   update [name...]           预览外部 skill 的上游变化
@@ -264,6 +264,26 @@ def check_requires(name, spec, manifest):
     return problems
 
 
+def check_policy(name):
+    """只比较 frontmatter 和 policy 分区中本库使用的布尔开关。"""
+    directory = SKILLS / name
+    md, config = directory / "SKILL.md", directory / "agents/openai.yaml"
+    if not md.is_file():
+        return []
+    front = md.read_text(encoding="utf-8").split("\n---\n", 1)[0]
+    yaml = config.read_text(encoding="utf-8") if config.is_file() else ""
+    section = re.search(r"^policy:[ \t]*(?:#[^\n]*)?\n(.*?)(?=^\S|\Z)", yaml, re.M | re.S)
+    policy = section[1] if section else ""
+    manual = re.search(r"^disable-model-invocation:[ \t]*(true|false)[ \t]*(?:#.*)?$", front, re.M)
+    implicit = re.search(r"^[ \t]+allow_implicit_invocation:[ \t]*(true|false)[ \t]*(?:#.*)?$", policy, re.M)
+    if (re.search(r"^disable-model-invocation:", front, re.M) and not manual or
+            re.search(r"^[ \t]+allow_implicit_invocation:", policy, re.M) and not implicit):
+        print(f"{name} 调用策略未验证，请核对 YAML 格式")
+    elif bool(manual and manual[1] == "true") != bool(implicit and implicit[1] == "false"):
+        return [f"{name} 调用策略不一致：核对 SKILL.md 与 agents/openai.yaml"]
+    return []
+
+
 def check_problems(manifest):
     lock = load_json(LOCK, {})
     problems = []
@@ -272,6 +292,7 @@ def check_problems(manifest):
     problems += [f"skills.toml 中的 {n} 没有对应目录" for n in sorted(manifest.keys() - dirs)]
     for name in sorted(manifest.keys() & dirs):
         problems += check_skill(name, manifest[name], lock)
+        problems += check_policy(name)
     for name in sorted(manifest):
         problems += check_requires(name, manifest[name], manifest)
     external = {n for n, s in manifest.items() if "upstream" in s}
@@ -302,25 +323,13 @@ def check(_args):
 # ---------- doctor ----------
 
 def local_diagnostics(manifest):
-    """只比较本库使用的布尔开关，不把正文或其他 YAML 分区当成调用策略。"""
+    """检查其他本机目录里的同名来源。"""
     problems = []
     home = Path.home()
     for name, spec in manifest.items():
-        directory = SKILLS / name
-        md, config = directory / "SKILL.md", directory / "agents/openai.yaml"
+        md = SKILLS / name / "SKILL.md"
         if not md.is_file():
             continue
-        front = md.read_text(encoding="utf-8").split("\n---\n", 1)[0]
-        policy = config.read_text(encoding="utf-8") if config.is_file() else ""
-        section = re.search(r"^policy:[ \t]*(?:#[^\n]*)?\n(.*?)(?=^\S|\Z)", policy, re.M | re.S)
-        manual = re.search(r"^disable-model-invocation:\s*(true|false)\s*(?:#.*)?$", front, re.M)
-        implicit = re.search(r"^[ \t]+allow_implicit_invocation:\s*(true|false)\s*(?:#.*)?$",
-                             section[1] if section else "", re.M)
-        if ("disable-model-invocation:" in front and not manual or
-                "allow_implicit_invocation:" in policy and not implicit):
-            print(f"{name} 调用策略未验证，请核对 YAML 格式")
-        elif bool(manual and manual[1] == "true") != bool(implicit and implicit[1] == "false"):
-            problems.append(f"{name} 调用策略不一致：核对 SKILL.md 与 agents/openai.yaml")
         if "user" in spec["targets"]:
             for folder in (".gemini/config", ".gemini", ".gemini/antigravity-cli", ".grok", ".cursor"):
                 other = home / folder / "skills" / name / "SKILL.md"

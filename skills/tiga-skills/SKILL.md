@@ -7,6 +7,8 @@ description: Manage the Tiga-Skills library at ~/Projects/Tiga/Skills. Use when 
 
 仓库位于 `~/Projects/Tiga/Skills`。以下命令都在仓库根目录执行，需要本地文件访问权限、Git、uv 和 Python 3.11.4+。只有读取权限时可审查清单和链接，说明哪些操作未执行。
 
+即使从其他项目调用，也先读 `~/Projects/Tiga/Skills/AGENTS.md`。引入或移除 skill、改变安装位置、修改外部 skill 的本地副本，或在其他仓库提交 skill 链接变更，都须先获得用户明确同意。同一任务中已授权的事项不重复询问。上游更新仍按下文的预览编号确认。
+
 - `skills.toml`：唯一权威来源，记录有哪些 skill、装到哪里、外部 skill 的来源。
 - `skills/<name>/`：每个 skill 的实际文件；外部 skill 是锁定版本的副本。
 - `skills.lock.json`：外部 skill 锁定的上游 commit，由脚本写入。
@@ -15,7 +17,7 @@ description: Manage the Tiga-Skills library at ~/Projects/Tiga/Skills. Use when 
 
 ```bash
 uv run skills/tiga-skills/scripts/skills.py install           # 按清单创建、修复、清理链接，刷新 README skill 列表
-uv run skills/tiga-skills/scripts/skills.py check             # 只读检查，有问题时退出码为 1
+uv run skills/tiga-skills/scripts/skills.py check             # 只读检查，含手动调用策略一致性，有问题时退出码为 1
 uv run skills/tiga-skills/scripts/skills.py doctor            # 诊断本机各工具的技能加载情况
 uv run skills/tiga-skills/scripts/skills.py export <name> [name...] [--for gemini|grok-bot]
 uv run skills/tiga-skills/scripts/skills.py update [name...]  # 预览外部 skill 的上游变化

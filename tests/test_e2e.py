@@ -25,6 +25,7 @@
 19. doctor 混淆实际加载与静态检查，漏报同名冲突、调用策略不一致或项目未受信任
 20. 导出遗漏引用、许可或依赖，打包了私有文件，或更改了原件
 21. 本地脚本、越界链接、未知名称或依赖环导致不可用的导出包
+22. check 漏报调用策略冲突，或误读正文和其他配置分区，影响 doctor 或桌面导出
 """
 
 import fcntl
@@ -276,6 +277,40 @@ class SkillsE2E(unittest.TestCase):
     def test_check_reports_clean_state(self):
         self.basic_manifest()
         self.cli("install")
+        self.assertIn("全部正常", self.cli("check"))
+
+    def test_check_reports_policy_drift_without_blocking_export(self):
+        self.basic_manifest()
+        self.cli("install")
+        skill = self.repo / "skills/alpha"
+        md = skill / "SKILL.md"
+        config = skill / "agents/openai.yaml"
+        config.parent.mkdir()
+        original = md.read_text()
+        md.write_text(original.replace("name: alpha", "name: alpha\ndisable-model-invocation: true"))
+        self.assertIn("alpha 调用策略不一致", self.cli("check", ok=False))
+        self.assertEqual(self.doctor(ok=False).count("alpha 调用策略不一致"), 1)
+        self.cli("export", "alpha", "--for", "grok-bot")
+        self.assertIn("仅在用户明确调用", (self.repo / ".tiga/exports/grok-bot/alpha.md").read_text())
+
+        config.write_text("policy:\n  allow_implicit_invocation: false  # 仅手动\n")
+        self.assertIn("全部正常", self.cli("check"))
+        md.write_text(original + "\ndisable-model-invocation: true\n")
+        self.assertIn("alpha 调用策略不一致", self.cli("check", ok=False))
+
+    def test_check_compares_only_invocation_flags_in_their_own_sections(self):
+        self.basic_manifest()
+        self.cli("install")
+        skill = self.repo / "skills/alpha"
+        md = skill / "SKILL.md"
+        md.write_text(md.read_text().replace("name: alpha", "name: alpha\ndisable-model-invocation: true  # 手动"))
+        config = skill / "agents/openai.yaml"
+        config.parent.mkdir()
+        config.write_text("interface:\n  allow_implicit_invocation: false\n")
+        self.assertIn("alpha 调用策略不一致", self.cli("check", ok=False))
+        config.write_text("interface:\n  allow_implicit_invocation: false\npolicy:\n  allow_implicit_invocation: true\n")
+        self.assertIn("alpha 调用策略不一致", self.cli("check", ok=False))
+        md.write_text(md.read_text().replace("true  # 手动", "false"))
         self.assertIn("全部正常", self.cli("check"))
 
     def test_check_reports_problems(self):
