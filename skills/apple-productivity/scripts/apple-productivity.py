@@ -152,7 +152,7 @@ def execute(request):
 
 
 def schedule(req):
-    """检查所有日历的定时记录。区间右端不包含，会议只留一份十分钟间隔。"""
+    """跨日历查重。全天日程仅作提示，定时日程另查重叠与会议间隔。"""
     preview = req["action"] == "check"
     project = req.pop("project", "").strip()
     title = req["title"].strip()
@@ -160,39 +160,55 @@ def schedule(req):
         title = f"{project} · {title}"
     req["title"] = title
     allow = req.pop("allowConflict", False)
-    conflicts = []
-    if len(req["start"]) > 10:
-        start, end = (datetime.fromisoformat(req[k]) for k in ("start", "end"))
-        gap = timedelta(minutes=10)
-        first = (start - gap).date()
-        last = (end + gap).date() + timedelta(days=1)
-        if (last - first).days > 366:
-            return {"ok": False, "error": "invalid", "message": "预检范围含缓冲最多 366 天"}
-        span = {"from": str(first), "to": str(last), "limit": 300}
-        result = execute(validate("event", "list", span))
-        if not result.get("ok"):
-            return result
-        if result["total"] > len(result["items"]):
-            return {"ok": False, "error": "incomplete", "message": "日程过多，无法完整核对，未写入"}
-        def meeting(name):
-            return any(word in name.casefold() for word in (
-                "会议", "开会", "组会", "例会", "评审", "周会", "晨会", "面试", "meeting", "metting"))
-        for item in result["items"]:
-            if len(item["start"]) == 10:
-                continue
-            a, b = (datetime.fromisoformat(item[k]) for k in ("start", "end"))
-            if b <= a:
-                continue
-            if start < b and end > a:
-                reason = "overlap"
-            elif (meeting(title) and (meeting(item["title"]) or item.get("hasAttendees"))
-                  and start - gap < b and end + gap > a):
-                reason = "meetingGap"
-            else:
-                continue
-            conflicts.append({k: item[k] for k in ("id", "title", "calendar", "start", "end")} | {"reason": reason})
+    all_day = len(req["start"]) == 10
+    start, end = (datetime.fromisoformat(req[k]) for k in ("start", "end"))
+    gap = timedelta(minutes=10)
+    first = start.date() if all_day else (start - gap).date()
+    last = end.date() if all_day else (end + gap).date() + timedelta(days=1)
+    if (last - first).days > 366:
+        return {"ok": False, "error": "invalid", "message": "预检范围含缓冲最多 366 天"}
+    span = {"from": str(first), "to": str(last), "limit": 300}
+    result = execute(validate("event", "list", span))
+    if not result.get("ok"):
+        return result
+    if result["total"] > len(result["items"]):
+        return {"ok": False, "error": "incomplete", "message": "日程过多，无法完整核对，未写入"}
+
+    def meeting(name):
+        return any(word in name.casefold() for word in (
+            "会议", "开会", "组会", "例会", "评审", "周会", "晨会", "面试", "meeting", "metting"))
+
+    # 提示只覆盖实际占用的本地日期，排除会议缓冲和恰好在午夜结束的次日。
+    final_day = (end - timedelta(microseconds=1)).date()
+    conflicts, duplicates, all_day_events = [], [], []
+    for item in result["items"]:
+        a, b = (datetime.fromisoformat(item[k]) for k in ("start", "end"))
+        if b <= a:
+            continue
+        entry = {k: item[k] for k in ("id", "title", "calendar", "start", "end")}
+        item_all_day = len(item["start"]) == 10
+        if item_all_day and a.date() <= final_day and b.date() > start.date():
+            all_day_events.append(entry)
+        if item_all_day != all_day:
+            continue
+        if start == a and end == b and title.casefold() == item["title"].strip().casefold():
+            duplicates.append(entry)
+        if all_day:
+            continue
+        if start < b and end > a:
+            reason = "overlap"
+        elif (meeting(title) and (meeting(item["title"]) or item.get("hasAttendees"))
+              and start - gap < b and end + gap > a):
+            reason = "meetingGap"
+        else:
+            continue
+        conflicts.append(entry | {"reason": reason})
     if preview:
-        return {"ok": True, "title": title, "conflicts": conflicts}
+        return {"ok": True, "title": title, "conflicts": conflicts,
+                "duplicates": duplicates, "allDayEvents": all_day_events}
+    if duplicates:
+        return {"ok": False, "error": "duplicate", "duplicates": duplicates,
+                "message": "已有同标题、同起止时间的日程，未重复创建"}
     if conflicts and not allow:
         return {"ok": False, "error": "scheduleConflict", "conflicts": conflicts,
                 "message": "已有日程重叠或会议间隔不足十分钟，尚未创建"}
