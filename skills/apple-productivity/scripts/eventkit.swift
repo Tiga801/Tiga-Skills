@@ -202,6 +202,14 @@ func handle(_ p: Object) async throws -> Object {
               (item as? EKEvent)?.isDetached != true else {
             throw Failure("protected", "不修改只读、重复、例外或含参与人的项目")
         }
+        if action == "update", let target = selected {
+            guard item is EKReminder, target.allowsContentModifications,
+                  target.source.sourceIdentifier == item.calendar.source.sourceIdentifier
+            else { throw Failure("protected", "只允许移动到同账户的可写提醒列表") }
+            guard let original = p["expectCalendar"] as? String, original == item.calendar.calendarIdentifier
+            else { throw Failure("conflict", "原列表已变化，请重新核对") }
+            item.calendar = target
+        }
         if action == "delete" {
             if let e = item as? EKEvent { try store.remove(e, span: .thisEvent, commit: true) }
             if let r = item as? EKReminder { try store.remove(r, commit: true) }

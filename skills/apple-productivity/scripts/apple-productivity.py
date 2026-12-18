@@ -64,23 +64,31 @@ def normalized(value):
 
 
 def validate(kind, action, data):
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or (action == "check" and kind != "reminder"):
         raise ValueError("参数须为 JSON 对象")
     event = kind == "event"
+    operation = "create" if action == "check" else action
     fields = {"title", "notes", "alarm"} | ({"start", "end", "location"} if event else {"due", "priority", "completed"})
+    moving = not event and action == "update" and "calendar" in data
+    if moving:
+        fields.add("calendar")
     allowed = {
         "status": set(), "authorize": set(), "calendars": set(),
         "list": {"from", "to", "query", "limit", "calendar"} | (set() if event else {"state"}),
         "get": {"id"}, "create": fields | {"calendar"},
         "update": fields | {"id", "expect"}, "delete": {"id", "expect"},
-    }[action]
+    }[operation]
+    if moving:
+        allowed.add("expectCalendar")
     if data.keys() - allowed:
         raise ValueError("存在不支持的参数，请检查操作和字段")
     required = {"get": {"id"}, "delete": {"id", "expect"}, "update": {"id", "expect"},
-                "create": {"title", "calendar"} | ({"start", "end"} if event else set())}.get(action, set())
+                "create": {"title", "calendar"} | ({"start", "end"} if event else set())}.get(operation, set())
+    if moving:
+        required.add("expectCalendar")
     if not required <= data.keys() or (action == "update" and not fields.intersection(data)):
         raise ValueError("缺少必要参数或修改字段")
-    for key in data.keys() & {"title", "notes", "location", "query", "id", "expect", "calendar"}:
+    for key in data.keys() & {"title", "notes", "location", "query", "id", "expect", "calendar", "expectCalendar"}:
         if not isinstance(data[key], str) or (key not in {"notes", "location"} and not data[key].strip()):
             raise ValueError(f"{key} 需要有效文本")
     for key, low, high in (("alarm", 0, 525600), ("limit", 1, 300), ("priority", 0, 9)):
@@ -135,10 +143,40 @@ def execute(request):
         raise TimeoutError("助手未返回完整结果")
 
 
+def prepare_reminder(req):
+    """由 Agent 选定目标，写入前独立核对列表和跨列表的未完成事项。"""
+    result = execute({"kind": "reminder", "action": "calendars"})
+    if not result.get("ok"):
+        return result
+    target = next((c for c in result["calendars"] if c["id"] == req["calendar"]), None)
+    if not target or not target["writable"]:
+        return {"ok": False, "error": "notFound" if not target else "protected",
+                "message": "目标列表不存在或不可写，请重新核对"}
+    title = req["title"].strip().casefold()
+    query = {"kind": "reminder", "action": "list", "query": req["title"].strip(),
+             "state": "open", "limit": 300}
+    if req.get("due"):
+        day = date.fromisoformat(req["due"][:10])
+        query.update({"from": str(day), "to": str(day + timedelta(days=1))})
+    found = execute(query)
+    if not found.get("ok"):
+        return found
+    if found["total"] > len(found["items"]):
+        return {"ok": False, "error": "incomplete", "message": "候选过多，未完成查重，未写入"}
+    duplicates = [i for i in found["items"]
+                  if i["title"].strip().casefold() == title and i.get("due") == req.get("due")]
+    if req["action"] == "check":
+        return {"ok": True, "calendar": target, "title": req["title"], "duplicates": duplicates}
+    if duplicates:
+        return {"ok": False, "error": "duplicate", "message": "已有同标题同到期时间的待办，未重复创建",
+                "duplicates": duplicates}
+    return execute(req)
+
+
 def main():
     parser = argparse.ArgumentParser(description="通过本机 EventKit 管理日历与提醒事项")
     parser.add_argument("kind", choices=["event", "reminder"])
-    parser.add_argument("action", choices=["status", "authorize", "calendars", "list", "get", "create", "update", "delete"])
+    parser.add_argument("action", choices=["status", "authorize", "calendars", "list", "get", "check", "create", "update", "delete"])
     parser.add_argument("data", nargs="?", default="{}", help="JSON 参数，- 表示从标准输入读取")
     args = parser.parse_args()
     try:
@@ -147,7 +185,10 @@ def main():
         reply = {"ok": False, "error": "invalid", "message": "参数或时间格式有误，请检查技能中的字段说明"}
     else:
         try:
-            reply = execute(req)
+            if args.kind == "reminder" and args.action in ("check", "create"):
+                reply = prepare_reminder(req)
+            else:
+                reply = execute(req)
         except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as exc:
             reply = {"ok": False, "error": "launch", "message": f"{type(exc).__name__}，请先检查授权和实际结果，勿直接重试写入"}
     print(json.dumps(reply, ensure_ascii=False))
