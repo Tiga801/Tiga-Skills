@@ -64,7 +64,7 @@ def normalized(value):
 
 
 def validate(kind, action, data):
-    if not isinstance(data, dict) or (action == "check" and kind != "reminder"):
+    if not isinstance(data, dict):
         raise ValueError("参数须为 JSON 对象")
     event = kind == "event"
     operation = "create" if action == "check" else action
@@ -80,6 +80,14 @@ def validate(kind, action, data):
     }[operation]
     if moving:
         allowed.add("expectCalendar")
+    if event and action in ("check", "create"):
+        allowed = allowed | {"project"}
+        if action == "create":
+            allowed.add("allowConflict")
+        if "allowConflict" in data and type(data["allowConflict"]) is not bool:
+            raise ValueError("allowConflict 需要布尔值")
+        if "project" in data and (not isinstance(data["project"], str) or not data["project"].strip()):
+            raise ValueError("项目名称不能为空")
     if data.keys() - allowed:
         raise ValueError("存在不支持的参数，请检查操作和字段")
     required = {"get": {"id"}, "delete": {"id", "expect"}, "update": {"id", "expect"},
@@ -143,6 +151,54 @@ def execute(request):
         raise TimeoutError("助手未返回完整结果")
 
 
+def schedule(req):
+    """检查所有日历的定时记录。区间右端不包含，会议只留一份十分钟间隔。"""
+    preview = req["action"] == "check"
+    project = req.pop("project", "").strip()
+    title = req["title"].strip()
+    if project and not title.startswith(project + " · "):
+        title = f"{project} · {title}"
+    req["title"] = title
+    allow = req.pop("allowConflict", False)
+    conflicts = []
+    if len(req["start"]) > 10:
+        start, end = (datetime.fromisoformat(req[k]) for k in ("start", "end"))
+        gap = timedelta(minutes=10)
+        first = (start - gap).date()
+        last = (end + gap).date() + timedelta(days=1)
+        if (last - first).days > 366:
+            return {"ok": False, "error": "invalid", "message": "预检范围含缓冲最多 366 天"}
+        span = {"from": str(first), "to": str(last), "limit": 300}
+        result = execute(validate("event", "list", span))
+        if not result.get("ok"):
+            return result
+        if result["total"] > len(result["items"]):
+            return {"ok": False, "error": "incomplete", "message": "日程过多，无法完整核对，未写入"}
+        def meeting(name):
+            return any(word in name.casefold() for word in (
+                "会议", "开会", "组会", "例会", "评审", "周会", "晨会", "面试", "meeting", "metting"))
+        for item in result["items"]:
+            if len(item["start"]) == 10:
+                continue
+            a, b = (datetime.fromisoformat(item[k]) for k in ("start", "end"))
+            if b <= a:
+                continue
+            if start < b and end > a:
+                reason = "overlap"
+            elif (meeting(title) and (meeting(item["title"]) or item.get("hasAttendees"))
+                  and start - gap < b and end + gap > a):
+                reason = "meetingGap"
+            else:
+                continue
+            conflicts.append({k: item[k] for k in ("id", "title", "calendar", "start", "end")} | {"reason": reason})
+    if preview:
+        return {"ok": True, "title": title, "conflicts": conflicts}
+    if conflicts and not allow:
+        return {"ok": False, "error": "scheduleConflict", "conflicts": conflicts,
+                "message": "已有日程重叠或会议间隔不足十分钟，尚未创建"}
+    return execute(req)
+
+
 def prepare_reminder(req):
     """由 Agent 选定目标，写入前独立核对列表和跨列表的未完成事项。"""
     result = execute({"kind": "reminder", "action": "calendars"})
@@ -185,8 +241,8 @@ def main():
         reply = {"ok": False, "error": "invalid", "message": "参数或时间格式有误，请检查技能中的字段说明"}
     else:
         try:
-            if args.kind == "reminder" and args.action in ("check", "create"):
-                reply = prepare_reminder(req)
+            if args.action in ("check", "create"):
+                reply = schedule(req) if args.kind == "event" else prepare_reminder(req)
             else:
                 reply = execute(req)
         except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as exc:
